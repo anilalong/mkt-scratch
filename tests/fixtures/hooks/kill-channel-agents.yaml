@@ -1,0 +1,7 @@
+rows:
+  - scope: channel
+    target: email
+    agents: crm_email_push_specialist
+    reason: channel frozen
+    by: owner
+    at: 2026-10-20T08:00:00Z

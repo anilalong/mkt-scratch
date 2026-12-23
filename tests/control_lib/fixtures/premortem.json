@@ -1,0 +1,8 @@
+{
+  "pr": 30,
+  "failure_modes": [
+    {"mode": "The hero test never reaches 50 strangers this week.", "early_signal": "Fewer than 20 responses by Wednesday.", "prevention": "Book the panel on Monday and cap the test at two variants."},
+    {"mode": "The bottleneck is activation, not acquisition.", "early_signal": "Signup-to-activation stays under 40 percent.", "prevention": "Add an activation brief before any channel brief."},
+    {"mode": "Claims in the new copy are not on the sheet.", "early_signal": "control/check blocks on unapproved-claim.", "prevention": "Draft from approved claims only; propose new ones first."}
+  ]
+}

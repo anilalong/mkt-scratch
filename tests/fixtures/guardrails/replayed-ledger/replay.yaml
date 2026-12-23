@@ -1,0 +1,25 @@
+# The replayed ledger of the numeric guardrail dry run (scripts/control/guardrails_eval.py).
+# Parsed by scripts/lib/miniyaml.py. Nothing here came from a vendor; the numbers are a zero-budget
+# test campaign on the dryrun:noop lane with a 100 USD monthly paid cap.
+#
+# start and span_days: the dry run maps the clock into [start, start + span_days) by whole spans,
+# so the replay runs again every 14 days, on the same weekday and hour. Rows dated before start
+# are history for the trailing windows.
+start: "2026-10-05T00:00:00Z"
+span_days: "14"
+# Thresholds for the rows whose trigger names a cap. The dry run uses them in place of
+# guardrails.yaml, whose thresholds stay empty until scripts/fill_guardrails.sh runs (and g01,
+# g02, g27 until memory/07 holds the payback-proxy cap). Same rule as fill_guardrails: two decimals.
+thresholds:
+  - id: g01
+    threshold: "30.00"
+    from: "1.5 x a payback-proxy cap of 20.00 USD per activation"
+  - id: g02
+    threshold: "60.00"
+    from: "3 x the same cap"
+  - id: g03
+    threshold: "3.95"
+    from: "1.2 x 100 USD / 30.4"
+  - id: g04
+    threshold: "90.00"
+    from: "0.9 x 100 USD"

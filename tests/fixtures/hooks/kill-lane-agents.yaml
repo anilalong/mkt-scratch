@@ -1,0 +1,7 @@
+rows:
+  - scope: lane
+    target: x_posts
+    agents: "social_specialist, content_writer"
+    reason: lane frozen
+    by: owner
+    at: 2026-10-20T08:00:00Z

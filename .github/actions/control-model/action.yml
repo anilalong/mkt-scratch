@@ -1,0 +1,115 @@
+# Composite action: the model step of every control workflow (docs/CONTRACTS.md section 16.3,
+# steps 2 to 5). Logic lives in the scripts; this file only wires them together.
+#
+# Step 1 is the caller's: check out main (never the pull request head) and set up Python 3.
+# Secrets and variables come from the caller as env, because a composite action cannot read
+# the secrets context. The job declares the Actions environment `control` (the API key lives
+# there) and takes its limits from the no-model job before it, which ran
+# scripts/control/limits.py (validated and clamped; never a raw variable):
+#
+#   needs: precheck
+#   environment: control
+#   permissions:
+#     contents: read
+#     pull-requests: read
+#   timeout-minutes: 55
+#   env:
+#     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+#     GH_TOKEN: ${{ github.token }}
+#     MKT_CLAUDE_VERSION: ${{ vars.MKT_CLAUDE_VERSION || '2.1.296' }}
+#     MKT_CONTROL_MODEL: ${{ vars.MKT_CONTROL_MODEL || 'sonnet' }}
+#   steps:
+#     - uses: actions/checkout@v4
+#       with:
+#         ref: main
+#     - uses: ./.github/actions/control-model
+#       with:
+#         name: control-check
+#         prompt: control-check
+#         vars-file: .mkt/control/vars.json
+#         max-turns: ${{ needs.precheck.outputs.max_turns }}
+#         max-budget-usd: ${{ needs.precheck.outputs.max_budget_usd }}
+#         timeout-seconds: ${{ needs.precheck.outputs.timeout_seconds }}
+#
+# The session writes .mkt/control/<name>.json and nothing else that leaves the runner. The
+# whole .mkt/control/ folder (prompt, verdict, run.json) is uploaded as the artifact
+# control-<name>; the next job validates the verdict with scripts/control/verdict.py, which
+# fails closed when the file is missing. Keep timeout-seconds below the job's timeout-minutes
+# so the upload still runs.
+name: control-model
+description: Render a control prompt, run claude -p under ROLE=control, upload .mkt/control/ as control-<name>.
+
+inputs:
+  name:
+    description: Verdict name. The session writes .mkt/control/<name>.json; the artifact is control-<name>.
+    required: true
+  prompt:
+    description: Prompt template name, .github/control/prompts/<prompt>.md, without the .md.
+    required: true
+  vars-file:
+    description: JSON file with the template's values; empty for none.
+    required: false
+    default: ""
+  max-turns:
+    description: claude --max-turns (1 to 60; run_model.sh refuses more).
+    required: false
+    default: "30"
+  max-budget-usd:
+    description: claude --max-budget-usd (at most 5.00; run_model.sh refuses more).
+    required: false
+    default: "1.00"
+  timeout-seconds:
+    description: Stop the model run after this many seconds (at most 2700; run_model.sh refuses more).
+    required: false
+    default: "900"
+
+runs:
+  using: composite
+  steps:
+    - name: Require the checkout of main
+      shell: bash
+      env:
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        for f in scripts/fetch_control_memory.sh scripts/control/render_prompt.py scripts/control/run_model.sh; do
+          if [ ! -f "$f" ]; then
+            echo "control-model: $f is missing; check out main before this action."
+            exit 1
+          fi
+        done
+        head="$(git rev-parse HEAD 2>/dev/null || true)"
+        if [ -n "$PR_HEAD_SHA" ] && [ "$head" = "$PR_HEAD_SHA" ]; then
+          echo "control-model: the pull request head is checked out; check out main instead."
+          exit 1
+        fi
+        mkdir -p .mkt/control
+
+    - name: Fetch control memory
+      shell: bash
+      run: bash scripts/fetch_control_memory.sh
+
+    - name: Render the prompt
+      shell: bash
+      env:
+        PROMPT_NAME: ${{ inputs.prompt }}
+        VARS_FILE: ${{ inputs.vars-file }}
+      run: python3 scripts/control/render_prompt.py "$PROMPT_NAME" "$VARS_FILE" --out .mkt/control/prompt.md
+
+    - name: Run the model
+      shell: bash
+      env:
+        RUN_NAME: ${{ inputs.name }}
+        MAX_TURNS: ${{ inputs.max-turns }}
+        MAX_BUDGET_USD: ${{ inputs.max-budget-usd }}
+        MKT_CONTROL_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+      run: bash scripts/control/run_model.sh --name "$RUN_NAME" --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET_USD"
+
+    - name: Upload the verdict
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: control-${{ inputs.name }}
+        path: .mkt/control/
+        include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: 14

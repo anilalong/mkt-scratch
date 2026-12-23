@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1"
+  },
+  "permissions": {
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Monitor",
+      "RemoteTrigger",
+      "SendMessage",
+      "Artifact",
+      "PushNotification",
+      "CronCreate",
+      "Bash(gh pr *)",
+      "Bash(gh issue *)",
+      "Bash(gh workflow *)",
+      "Bash(gh run *)",
+      "Bash(gh secret *)",
+      "Bash(gh variable *)",
+      "Bash(gh repo *)",
+      "Bash(gh auth *)",
+      "Bash(gh release *)",
+      "Bash(gh ruleset *)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git config *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Edit(/.claude/**)",
+      "Edit(/.github/**)",
+      "Edit(/scripts/**)",
+      "Edit(/tests/**)",
+      "Edit(/docs/**)",
+      "Edit(/CLAUDE.md)",
+      "Edit(/**/CLAUDE.md)",
+      "Edit(/**/CLAUDE.local.md)",
+      "Edit(/**/.claude/**)",
+      "Edit(/**/.claude)",
+      "Edit(/**/.mcp.json)",
+      "Edit(/pack.json)",
+      "Edit(/packs/**)",
+      "Edit(/design/**)",
+      "Edit(/policy/**)",
+      "Edit(/runbooks/**)",
+      "Edit(/guardrails.yaml)",
+      "Edit(/CODEOWNERS)",
+      "Edit(/COMPAT.md)",
+      "Edit(/README.md)",
+      "Edit(/memory/INDEX.md)",
+      "Edit(/memory/OWNERS)",
+      "Edit(/ledger/usage.md)",
+      "Edit(/ledger/drills.md)",
+      "Edit(/agents-dormant/**)",
+      "Edit(/control-state-layout/**)",
+      "Edit(/.gitignore)",
+      "Edit(/.git/**)",
+      "Edit(/inputs/untrusted/**)",
+      "Edit(/ledger/audit/**)",
+      "Edit(/cards/*.failed)",
+      "mcp__stripe",
+      "mcp__paddle",
+      "mcp__lemonsqueezy",
+      "mcp__revenuecat",
+      "mcp__superwall",
+      "mcp__chargebee",
+      "mcp__app-store-connect",
+      "mcp__appstoreconnect",
+      "mcp__google-play",
+      "mcp__play-console",
+      "mcp__docusign",
+      "mcp__pandadoc",
+      "mcp__ironclad",
+      "mcp__hubspot",
+      "mcp__mailchimp",
+      "mcp__klaviyo",
+      "mcp__customerio",
+      "mcp__meta-ads",
+      "mcp__google-ads",
+      "mcp__linkedin-ads",
+      "mcp__tiktok-ads",
+      "mcp__apple-search-ads",
+      "mcp__*"
+    ]
+  },
+  "disableClaudeAiConnectors": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" PreToolUse || exit 2",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" PostToolUse",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" PostToolUseFailure",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" Stop",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "ConfigChange": [
+      {
+        "matcher": "user_settings|project_settings|local_settings|skills",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" ConfigChange || exit 2",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

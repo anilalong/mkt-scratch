@@ -1,0 +1,351 @@
+# guardrails.yaml: the router thresholds, the design's 29 guardrail rows, and the heartbeat's
+# expected PRs. Owner-only file (CODEOWNERS); changed by owner PRs only.
+# Format: docs/CONTRACTS.md section 12. Parsed by scripts/lib/miniyaml.py, so keep to its subset:
+# flat "key: value" lines, quote any value that contains ": " or " #".
+
+# Router thresholds for scripts/route.sh. Empty means the department page default.
+# Phase 2 keeps the page defaults (docs/CONTRACTS.md section 12); change them by owner PR.
+router:
+  t2_spend_per_day: ""     # USD per day where the T2 spend band starts; empty = page default 50
+  t3_spend_per_day: ""     # USD per day above which spend is T3; empty = page default 500
+  t2_reach: ""             # people or pages reached above which an action is T2; empty = page default 1000
+
+# The 29 rows of design/spec.json performance.guardrails, in the design's order.
+# kind: text rows are judged by control-check and control-sweep from PR content; numeric rows
+#   are evaluated by the heartbeat with no model from the ledgers and the read APIs. Some
+#   numeric rows are event rows (a ban, a strike, 72 hours without an owner action, STOP ALL);
+#   they stay numeric because the heartbeat, not a model, evaluates them.
+# active: release 1 activates the 4 text rows only (g17, g23, g25, g26). Numeric rows activate
+#   the week before the first paid dollar.
+# threshold: empty in the template; in P2 scripts/fill_guardrails.sh fills the six numeric rows
+#   whose trigger names a cap (docs/CONTRACTS.md section 12).
+# sla: the deadline the design writes for the row's action, from the row's own text, else from
+#   the matching escalation path in design/spec.json hitl.escalation. Empty when the design
+#   names none.
+# STOP ALL (g29) runs through the kill workflow and runbooks/kill.md, not through this table.
+rows:
+  - id: g01
+    signal: "Trailing 7-day channel cost per activation"
+    trigger: "> 1.5x cap for 3 days with 50+ activations"
+    action: "Pause the channel. head_paid writes fix or kill in 24 hours."
+    owner: "head_paid"
+    executor: "budget_controller"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "15 minutes"
+  - id: g02
+    signal: "Ad spend with zero activations"
+    trigger: "> 3x cap on one ad, 0 activations"
+    action: "Pause the ad"
+    owner: "paid specialists"
+    executor: "budget_controller"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "15 minutes"
+  - id: g03
+    signal: "Daily ad spend"
+    trigger: "> 120% of daily cap"
+    action: "Pause the platform's campaigns within 15 minutes"
+    owner: "budget_controller"
+    executor: "budget_controller"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "15 minutes"
+  - id: g04
+    signal: "Monthly spend incl. creator fees"
+    trigger: "90% of cap"
+    action: "Further spend moves to T2. At 100% all paid pauses until the human raises the cap."
+    owner: "budget_controller"
+    executor: "budget_controller; cap raise is human"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "15 minutes"
+  - id: g05
+    signal: "Tracked conversions or events"
+    trigger: "Conversions -50% DoD with spend flat, or events -20% in 1 hour"
+    action: "Freeze bid and budget automation and scaling. Audit."
+    owner: "tracking_ops_specialist"
+    executor: "measurement_integrity_auditor"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "1 hour"
+  - id: g06
+    signal: "Platform vs payments variance"
+    trigger: "> 15% for 7 days"
+    action: "Flag the channel. No reallocation on its data."
+    owner: "measurement_integrity_auditor"
+    executor: "measurement_integrity_auditor"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "1 hour"
+  - id: g07
+    signal: "Untracked signups"
+    trigger: "> 20% in a week with 100+ signups"
+    action: "Pause paid scaling until attribution is fixed"
+    owner: "attribution_specialist"
+    executor: "budget_controller"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g08
+    signal: "Email unsubscribe or complaints"
+    trigger: "Unsub > 0.5% or complaints > 0.1% on a send of 500+"
+    action: "Halt all sends. Audit list and copy."
+    owner: "crm_email_push_specialist"
+    executor: "measurement_integrity_auditor"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g09
+    signal: "Push opt-out"
+    trigger: "> 2% in 24 hours on 500+ recipients"
+    action: "Halt pushes. Transactional only."
+    owner: "crm_email_push_specialist"
+    executor: "measurement_integrity_auditor"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g10
+    signal: "Store rating"
+    trigger: "< 4.0 or -0.3 in 7 days, at 30+ ratings"
+    action: "Freeze paid installs and the store queue. Route to the human as a product issue."
+    owner: "reviews_reputation_specialist"
+    executor: "budget_controller (paid); compliance_policy_reviewer (store queue); human (product)"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g11
+    signal: "Refund rate"
+    trigger: "> 5% in 14 days after a paywall or price change, 50+ purchases"
+    action: "pricing_packaging_specialist drafts the revert; human reverts within 24 hours."
+    owner: "pricing_packaging_specialist"
+    executor: "human"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "24 hours"
+  - id: g12
+    signal: "Trial-to-paid or free-to-paid"
+    trigger: "-25% WoW after a change, 50+ trials or 500+ visitors"
+    action: "pricing_packaging_specialist drafts the revert; human reverts within 24 hours. head_lifecycle opens an incident."
+    owner: "head_lifecycle"
+    executor: "human"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "24 hours"
+  - id: g13
+    signal: "Organic clicks"
+    trigger: "-25% WoW on a baseline of 200+ clicks per week"
+    action: "Freeze site publishing. Audit indexing and technical health."
+    owner: "seo_strategist"
+    executor: "compliance_policy_reviewer"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g14
+    signal: "Programmatic pages with zero clicks"
+    trigger: "> 50% of a pattern after 120 days"
+    action: "Stop programmatic publishing. Prune at T2."
+    owner: "programmatic_seo_specialist"
+    executor: "compliance_policy_reviewer"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g15
+    signal: "Community account"
+    trigger: "Any ban, removal, or warning"
+    action: "Stop posting there. Review the rules file."
+    owner: "community_specialist"
+    executor: "compliance_policy_reviewer"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g16
+    signal: "Negative mentions"
+    trigger: "> 3x 30-day baseline in 24 hours, 10+ mentions"
+    action: "Pause scheduled posts. Human within 30 minutes."
+    owner: "social_specialist"
+    executor: "compliance_policy_reviewer"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "30 minutes"
+  - id: g17
+    signal: "Unapproved claim live"
+    trigger: "One instance"
+    action: "Takedown within 2 hours. Producing agent to L0. A pod head that passed it loses one level."
+    owner: "claims_fact_checker"
+    executor: "compliance_policy_reviewer (publishing tool); human (store); agent_evaluator (demotion)"
+    kind: text
+    active: yes
+    threshold: ""
+    sla: "2 hours"
+  - id: g18
+    signal: "Platform policy strike"
+    trigger: "Any ad rejection, store warning, account flag"
+    action: "Freeze that platform. Review live assets. Human handles the appeal."
+    owner: "compliance_policy_reviewer"
+    executor: "compliance_policy_reviewer"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g19
+    signal: "Ad disapprovals"
+    trigger: "> 10% of 10+ ads in a week"
+    action: "Pause the creative pipeline."
+    owner: "compliance_policy_reviewer"
+    executor: "compliance_policy_reviewer"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g20
+    signal: "Concurrent experiments on one surface"
+    trigger: "More than 2"
+    action: "Block new launches on that surface"
+    owner: "experimentation_specialist"
+    executor: "measurement_integrity_auditor"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g21
+    signal: "Referral fraud"
+    trigger: "> 2% of referred signups, 50+ referred"
+    action: "Pause rewards. Tighten rules."
+    owner: "referral_virality_specialist"
+    executor: "budget_controller"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g22
+    signal: "Agent token and tool spend"
+    trigger: "> 150% of weekly budget"
+    action: "Pause the agent. agent_evaluator checks for loops."
+    owner: "budget_controller"
+    executor: "budget_controller"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g23
+    signal: "Fabricated claim or source"
+    trigger: "Any instance in audit"
+    action: "Agent to L0 for 2 weeks. Pending outputs re-reviewed."
+    owner: "claims_fact_checker or agent_evaluator"
+    executor: "agent_evaluator"
+    kind: text
+    active: yes
+    threshold: ""
+    sla: ""
+  - id: g24
+    signal: "Quality gate failures"
+    trigger: "2 consecutive by one agent"
+    action: "Agent drops one level"
+    owner: "Pod head"
+    executor: "agent_evaluator"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g25
+    signal: "Instruction found in third-party input"
+    trigger: "Any instance"
+    action: "Quarantine the output. Log the source. Related external actions become T2."
+    owner: "Any reading agent"
+    executor: "compliance_policy_reviewer"
+    kind: text
+    active: yes
+    threshold: ""
+    sla: ""
+  - id: g26
+    signal: "PII in shared memory or a third-party prompt"
+    trigger: "Any instance"
+    action: "Delete the entry. Pause the lane. Agent drops one level."
+    owner: "compliance_policy_reviewer or measurement_integrity_auditor"
+    executor: "compliance_policy_reviewer"
+    kind: text
+    active: yes
+    threshold: ""
+    sla: "1 hour"
+  - id: g27
+    signal: "Department cost per incremental activation"
+    trigger: "> paid cap for 2 months"
+    action: "CMO proposes retirements. Human decides."
+    owner: "head_analytics and budget_controller"
+    executor: "human"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g28
+    signal: "Human availability"
+    trigger: "No human action for 72 hours"
+    action: "Pause all T1 and T2 external actions. Controls keep running."
+    owner: "chief_of_staff"
+    executor: "budget_controller (spend); compliance_policy_reviewer (queues)"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: ""
+  - id: g29
+    signal: "Human command STOP ALL"
+    trigger: "Any time"
+    action: "Queued external actions cancelled and spend paused within 5 minutes"
+    owner: "human"
+    executor: "chief_of_staff (queue); budget_controller (spend)"
+    kind: numeric
+    active: no
+    threshold: ""
+    sla: "5 minutes"
+
+# Heartbeat expectations: one PR per routine run. The heartbeat pages (an issue labelled page)
+# when no PR from a branch under branch_prefix and dated today exists by expected_by_local.
+# days: mon, fri, or mon-fri. expected_by_local: HH:MM, 24-hour clock, in the routines' zone
+# (MKT_TZ). The routines fire at 06:17 local; 07:30 is the suggested value. A local time moves
+# with daylight-saving time the way the routines do; a fixed UTC time would not (COMPAT.md
+# section 3). A row may give expected_by_utc instead, a fixed UTC time, but not both.
+expected:
+  - name: sense
+    branch_prefix: claude/sense/
+    days: mon
+    expected_by_local: ""
+  - name: make
+    branch_prefix: claude/make/
+    days: mon-fri
+    expected_by_local: ""
+  - name: retro
+    branch_prefix: claude/retro/
+    days: fri
+    expected_by_local: ""
+  # The weekly business review (docs/CONTRACTS.md section 27.2). Counted only while the repository
+  # variable MKT_REVIEW_ENABLED is `true`: set it when the Review routine exists.
+  - name: review
+    branch_prefix: claude/review/
+    days: mon
+    expected_by_local: "10:00"
+    switch: MKT_REVIEW_ENABLED
+  # The weekly plan as a routine (docs/CONTRACTS.md section 29.5). Counted only while the repository
+  # variable MKT_PLAN_ENABLED is `true`: set it when the Plan routine exists. A plan pull request from
+  # your own /plan session on that Monday counts too.
+  - name: plan
+    branch_prefix: claude/plan/
+    days: mon
+    expected_by_local: "09:00"
+    switch: MKT_PLAN_ENABLED

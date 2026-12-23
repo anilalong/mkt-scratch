@@ -1,0 +1,148 @@
+# Kill switch, no model (docs/CONTRACTS.md sections 7 and 16.1; runbook: runbooks/kill.md).
+# One tap from a phone: Actions > kill > Run workflow. Job commit writes or clears the row in
+# control/kill.yaml on control-state (scripts/control/kill_apply.py, mkt-control App token);
+# the hooks deny the next tool call within 60 seconds. Job stop runs STOP ALL on an add: it
+# closes every open claude/ pull request into main that holds an external action under the
+# row (scripts/control/stop_all.py) and writes ledger lines. A direct commit of kill.yaml does
+# not start this workflow; only the dispatch runs STOP ALL.
+#
+# The inputs are data: they reach the scripts only through env, never inside a run line.
+#
+# Kill is the emergency path: MKT_CONTROL_ENABLED does not gate it. Both jobs mint the App
+# token from the Actions environment `control` (deployment branches: main only), so the
+# dispatch works from week 2, once that environment holds the App secrets. Before then the
+# path is the manual kill.yaml commit on control-state (runbooks/kill.md, manual fallback).
+name: kill
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "add a kill row, or clear rows"
+        type: choice
+        required: true
+        default: add
+        options:
+          - add
+          - clear
+      scope:
+        description: "all stops everything (STOP ALL)"
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - pod
+          - lane
+          - channel
+          - agent
+      target:
+        description: "agent id, pod id, or lane or channel name; empty for all (* with clear removes every row)"
+        type: string
+        required: false
+        default: ""
+      agents:
+        description: "lane and channel only: comma list of agent ids; empty covers every doer"
+        type: string
+        required: false
+        default: ""
+      reason:
+        description: "one line; no names, emails or phone numbers"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# One dispatch at a time, in order: queue: max keeps every pending dispatch (the default
+# queue would cancel a pending dispatch when a third one arrives).
+concurrency:
+  group: kill
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  commit:
+    name: commit
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      committed_at: ${{ steps.row.outputs.committed_at }}
+      commit: ${{ steps.row.outputs.commit }}
+    steps:
+      - name: Require the workflow from main
+        env:
+          RUN_REF: ${{ github.ref }}
+        run: |
+          if [ "$RUN_REF" != "refs/heads/main" ]; then
+            echo "Run the kill workflow from main (Use workflow from: main); this run uses ${RUN_REF}."
+            exit 1
+          fi
+
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Write control/kill.yaml
+        id: row
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          KILL_ACTION: ${{ inputs.action }}
+          KILL_SCOPE: ${{ inputs.scope }}
+          KILL_TARGET: ${{ inputs.target }}
+          KILL_AGENTS: ${{ inputs.agents }}
+          KILL_REASON: ${{ inputs.reason }}
+        run: python3 scripts/control/kill_apply.py
+
+  stop:
+    name: stop
+    needs: commit
+    if: inputs.action == 'add'
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Close the pull requests that hold an external action
+        id: close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KILL_SCOPE: ${{ inputs.scope }}
+          KILL_TARGET: ${{ inputs.target }}
+          KILL_AGENTS: ${{ inputs.agents }}
+          KILL_AT: ${{ needs.commit.outputs.committed_at }}
+        run: python3 scripts/control/stop_all.py close --out .mkt/kill/closed.json
+
+      - name: Mint the mkt-control token
+        if: always()
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Write the ledger lines
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/stop_all.py ledger .mkt/kill/closed.json

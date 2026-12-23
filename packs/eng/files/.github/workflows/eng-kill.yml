@@ -1,0 +1,109 @@
+# eng-kill: the engineering kill switch, no model (plan 9.1, E6; eng/WORKFLOWS.md;
+# runbook: eng/runbooks/kill.md). Code: eng/core/control/kill_apply.py (the template's row writer).
+#
+# One tap: Actions > eng-kill > Run workflow (the app's kill switch starts it as you from W4). The
+# job writes or clears the row in control/kill.yaml on the branch control-state, with the
+# engineering control App's token. The hooks deny the next agent tool call within 60 seconds.
+#
+# Rules of this workflow:
+# - It runs only from main (Use workflow from: main).
+# - add: any account that can start a workflow may add a row; stopping is always safe.
+# - clear: only ENG_OWNER_LOGIN. The job checks that the account that started the run, and the one
+#   that re-ran it, is you, before it mints any token (eng_common.py require-owner-actor).
+# - scope: all (STOP ALL) or one agent id from eng/design/spec.json. kill_apply.py refuses an
+#   unknown agent, a reason over 140 characters and a reason that fails the PII scan.
+#
+# The inputs are data: they reach the scripts only through env, never inside a run line.
+#
+# Secrets: ENG_CONTROL_APP_CLIENT_ID and ENG_CONTROL_APP_PRIVATE_KEY in the Actions environment
+# eng-control (deployment branches: main only; step 48). The token gets contents: write on this
+# repository only. The App must be on the bypass list of the control-state ruleset. Before E6, the
+# kill path is the hand-written row (plan 9.1).
+#
+# No concurrency group: two dispatches may run together. The row writer re-reads the file and
+# retries on a conflict, so no dispatch is dropped.
+name: eng-kill
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "add a kill row, or clear rows (clear: owner only)"
+        type: choice
+        required: true
+        default: add
+        options:
+          - add
+          - clear
+      scope:
+        description: "all stops every agent (STOP ALL); agent stops one"
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - agent
+      target:
+        description: "scope agent: the agent id; scope all: empty (* with clear removes every row)"
+        type: string
+        required: false
+        default: ""
+      reason:
+        description: "one line; no names, emails or phone numbers"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  commit:
+    name: commit
+    runs-on: ubuntu-latest
+    environment: eng-control
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      KILL_ACTION: ${{ inputs.action }}
+      KILL_SCOPE: ${{ inputs.scope }}
+      KILL_TARGET: ${{ inputs.target }}
+      KILL_AGENTS: ""
+      KILL_REASON: ${{ inputs.reason }}
+      ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+    steps:
+      - name: Require the workflow from main
+        env:
+          RUN_REF: ${{ github.ref }}
+        run: |
+          if [ "$RUN_REF" != "refs/heads/main" ]; then
+            echo "Run eng-kill from main (Use workflow from: main); this run uses ${RUN_REF}."
+            exit 1
+          fi
+
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require you for a clear
+        run: |
+          if [ "$KILL_ACTION" != "add" ]; then
+            python3 eng/core/control/eng_common.py require-owner-actor
+          fi
+
+      - name: Check the request
+        run: python3 eng/core/control/kill_apply.py --dry-run
+
+      - name: Mint the engineering control token
+        id: app
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ secrets.ENG_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ENG_CONTROL_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Write control/kill.yaml
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 eng/core/control/kill_apply.py

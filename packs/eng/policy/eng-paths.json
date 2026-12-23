@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "notes": "Settings of the eng-paths check (build plan 6.6, decision Y22, step C4). eng/policy/README.md explains each key. tests.runners holds what each test runner collects: vitest.config.ts include, and Playwright's testDir e2e with its default testMatch. Change it in the same owner pull request as a runner config.",
+  "i18n": {
+    "files": [
+      "packages/i18n/*.json"
+    ],
+    "exclude": [
+      "packages/i18n/glossary.json",
+      "packages/i18n/package.json",
+      "packages/i18n/tsconfig.json"
+    ],
+    "owner_prefixes": [
+      "privacy.",
+      "terms.",
+      "refunds.",
+      "pay.",
+      "pro.",
+      "legal.",
+      "how."
+    ]
+  },
+  "tests": {
+    "files": [
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/*.test.js",
+      "**/*.test.mjs",
+      "**/*.test.mts",
+      "**/*.spec.ts",
+      "**/*.spec.tsx",
+      "**/*.spec.js",
+      "**/*.spec.mjs",
+      "**/*.spec.mts"
+    ],
+    "runners": {
+      "vitest": [
+        "packages/*/test/**/*.test.ts",
+        "scripts/**/*.test.ts",
+        "apps/*/src/**/*.test.ts",
+        "apps/*/api/**/*.test.ts"
+      ],
+      "playwright": [
+        "e2e/**/*.spec.ts",
+        "e2e/**/*.spec.tsx",
+        "e2e/**/*.spec.js",
+        "e2e/**/*.spec.jsx",
+        "e2e/**/*.spec.mjs",
+        "e2e/**/*.spec.cjs",
+        "e2e/**/*.spec.mts",
+        "e2e/**/*.spec.cts",
+        "e2e/**/*.test.ts",
+        "e2e/**/*.test.tsx",
+        "e2e/**/*.test.js",
+        "e2e/**/*.test.jsx",
+        "e2e/**/*.test.mjs",
+        "e2e/**/*.test.cjs",
+        "e2e/**/*.test.mts",
+        "e2e/**/*.test.cts"
+      ]
+    }
+  },
+  "budgets": {
+    "lighthouse": ".lighthouserc.json",
+    "size_limit": ".size-limit.mjs"
+  }
+}

@@ -1,0 +1,13 @@
+# memory/enable-list.yaml: who is awake and who is paused. Data, not a memory section.
+# Owner: cmo. Changed only by /plan in a plan PR (claude/plan/**) and by scripts/day0.sh
+# in the Day 0 intake PR (claude/intake/**).
+# The enable-list check fails a PR that wakes an agent outside the current or next rollout
+# phase, exceeds the phase cap (12 in Foundation, 25 through week 13, 30 after), wakes an
+# agent whose manager is dormant, or wakes a channel agent before canvas_gate is yes.
+# Day 0 writes product_type, day0, phase and the 12 Foundation agents into awake.
+product_type: ""          # one of: Free online tool, Mobile app, Prosumer SaaS, B2B SaaS
+day0: ""                  # YYYY-MM-DD; week 0 of both clocks
+phase: ""                 # the rollout phase name, from design/spec.json
+canvas_gate: no           # yes once the Foundation exit approves canvas v1
+awake: []                 # agent ids with a file in .claude/agents/
+paused: []                # agent ids paused by a plan PR; their L0 clock stops while paused

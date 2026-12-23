@@ -1,0 +1,7 @@
+rows:
+  - scope: agent          # all | pod | lane | channel | agent
+    target: content_writer
+    agents: ""
+    reason: planted claim
+    by: owner
+    at: 2026-10-20T08:00:00Z

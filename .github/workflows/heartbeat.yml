@@ -1,0 +1,281 @@
+# Heartbeat, no model (docs/CONTRACTS.md section 16.1; logic: scripts/control/heartbeat.py).
+# Hourly: expected PRs present, control/check within 4 hours, the daily run ceiling, the
+# 72-hour rule, and the numeric guardrails (scripts/control/guardrails_eval.py). A page is an
+# issue labelled page, assigned to MKT_OWNER_LOGIN with an @mention, so GitHub's notification
+# email is the page. Runbook: runbooks/no-pr-today.md.
+#
+# The daily owner audit (milestone M1, the last step of check): one page per whole day that lists
+# the ruleset bypasses and the control-state commits that are not the control App's own writes,
+# with GITHUB_TOKEN. You close it when each row was you (build plan 5.5).
+#
+# Two tokens: GITHUB_TOKEN reads and opens pages (check step) and runs the T1 digest (digest
+# step); the mkt-control App token is minted for the steps that write control-state: apply (the
+# plan's writes) and takedowns (it dispatches undo-<slug>, marks the row and pages the late and
+# blocked ones). The takedowns step needs no plan, so it runs even when check or apply failed.
+# The App secrets come from the Actions environment `control` (deployment branches: main only;
+# schedule and workflow_dispatch from main run with GITHUB_REF = main). Cron times are UTC;
+# GitHub may start a scheduled run late under load, and the heartbeat measures what it sees.
+#
+# Numeric guardrails: MKT_GUARDRAILS_MODE is dry-run (the default) or live. The dry run reads the
+# replayed ledger tests/fixtures/guardrails/replayed-ledger and calls scripts/control/lower.py with
+# --dry-run for a row executed by budget_controller; live reads memory/08-channel-ledger.md and
+# control/ledger/actions.md. No step of the check job holds a lane key: a live lower there reaches
+# only a lane whose adapter needs none (dryrun:noop); a vendor lane's pause is deferred to the
+# lower job below. Edge triggers live in control/state.json guardrail_state.
+# scripts/control/takedown_dispatch.py (takedowns step, with the lane switches as LANE_VARS) and
+# t1_digest.py (digest step, hourly runs only) run when they exist; absent, there is nothing to do.
+#
+# The 15-minute schedule is always declared and switched by the variable MKT_GUARDRAILS_15MIN, so
+# this template-owned file is the same in every product and a template sync never switches the
+# guardrails off: while the variable is not `true`, a run of that schedule is skipped without a
+# runner (the check job's if), and heartbeat.py stops a case variant such as `TRUE` red.
+#
+# Switch: while MKT_CONTROL_ENABLED is not `true`, every job is skipped without a runner: the
+# run shows as skipped in the Actions tab and bills nothing (no notice job, so the hourly
+# schedule costs nothing until week 2). check's first step (scripts/control/switch.py require
+# --owner) still stops a value GitHub's case-blind `==` lets through, such as `TRUE`, and a run
+# with MKT_OWNER_LOGIN unset.
+#
+# The machine account: MKT_BOT_LOGIN has no default (CONTRACTS.md 16.2). heartbeat.py check
+# carries an error naming it while it is unset, empty or not a GitHub login (the run ends red)
+# and counts no pull request as the machine account's; every other check and page still runs.
+#
+# G4b, the lower job (CONTRACTS.md 24.5; scripts/control/lower.py). The Budget Controller's
+# lower-only actions with a spend-scope key, a vendor key limited to pause and reduce. check's
+# planner step (lower.py plan) turns the plan's guardrail trips into job outputs: the lanes to
+# pause on and the pauses. The lower job runs one matrix job per planned lane, each in that
+# lane's own Actions environment lane-<slug> (deployment branch main), which holds the lane's
+# key secret and copies of the App secrets: an environment is per job, so one job could hold one
+# lane's key only. A lane is planned only while the variable MKT_GUARDRAILS_LOWER and the lane
+# switch are exactly `true`, and in a dry-run plan only the drill lane dryrun:noop (its adapter
+# calls nothing and needs no key), so a forced reading drills the whole job on GitHub. The job
+# starts only while MKT_CONTROL_ENABLED and MKT_GUARDRAILS_LOWER are `true` and check planned a
+# lane; it re-checks both variables and the lane switch exactly (GitHub's == ignores case),
+# pauses through lower.py job, writes one control/ledger/actions.md line per pause with the App
+# token and pages a pause it could not make. It never reads kill rows, freezes or pause_72h:
+# lowering spend is always allowed. The file is template-owned (section 25.1): a product never
+# edits it; MKT_GUARDRAILS_LOWER and the lane switches switch the job. When check planned a lane
+# and the lower job did not end in success, the job lower-failed (GITHUB_TOKEN, no environment,
+# no secret) opens one page per day that lists the planned pauses to pause by hand.
+name: heartbeat
+
+on:
+  schedule:
+    - cron: "47 * * * *"
+    # P4, only while a paid campaign runs: the 15-minute guardrail schedule (docs/roadmap.md
+    # Phase 4, "numeric guardrails"). A run it starts (github.event.schedule is "*/15 * * * *")
+    # evaluates only the guardrail rows with a 15-minute SLA (g01 to g04) and skips the other
+    # checks, which stay hourly. Switch it on: set the variable MKT_GUARDRAILS_15MIN to `true` in
+    # the week before the first paid dollar (gate G4b), and budget the Actions minutes (about 96
+    # runs of 1 to 2 minutes a day). Switch it off: delete the variable when the paid campaign
+    # ends. Never edit this line in a product: the template sync owns this file.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heartbeat
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check
+    # Skipped without a runner while the switch is off (the template repository, a product
+    # before week 2). runbooks/phase1.md week 2 turns it on and runs this workflow once by hand.
+    if: vars.MKT_CONTROL_ENABLED == 'true' && (github.event.schedule != '*/15 * * * *' || vars.MKT_GUARDRAILS_15MIN == 'true')
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    # The lower job's input (no artifact): the planned lanes (its matrix) and pauses, compact JSON.
+    outputs:
+      lower_lanes: ${{ steps.lower.outputs.lanes }}
+      lower_pauses: ${{ steps.lower.outputs.pauses }}
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: read
+    env:
+      MKT_TZ: ${{ vars.MKT_TZ }}
+      MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+      MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+      MKT_DAILY_RUN_CEILING: ${{ vars.MKT_DAILY_RUN_CEILING || '12' }}
+      MKT_CEILING_ENFORCE: ${{ vars.MKT_CEILING_ENFORCE || 'kill' }}
+      MKT_GUARDRAILS_MODE: ${{ vars.MKT_GUARDRAILS_MODE || 'dry-run' }}
+      MKT_GUARDRAILS_15MIN: ${{ vars.MKT_GUARDRAILS_15MIN }}
+      # The switch of the `review` row of expected: in guardrails.yaml (CONTRACTS.md section 27.2).
+      MKT_REVIEW_ENABLED: ${{ vars.MKT_REVIEW_ENABLED }}
+      # The switch of the `plan` row (CONTRACTS.md section 29.5).
+      MKT_PLAN_ENABLED: ${{ vars.MKT_PLAN_ENABLED }}
+      # The cron string of a scheduled run, empty for a dispatch: picks the 15-minute scope.
+      HEARTBEAT_SCHEDULE: ${{ github.event.schedule }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the control plane switch
+        id: switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require --owner
+
+      # On a lane whose adapter needs the spend-scope key, lower.py in this step holds none: it
+      # answers "deferred" while MKT_GUARDRAILS_LOWER and the lane switch (LANE_VARS) are `true`
+      # (the lower job pauses it), and refuses otherwise (pause it by hand).
+      - name: Check, guardrails and page
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MKT_GUARDRAILS_LOWER: ${{ vars.MKT_GUARDRAILS_LOWER }}
+          LANE_VARS: ${{ toJSON(vars) }}
+        run: python3 scripts/control/heartbeat.py check --out .mkt/heartbeat/plan.json
+
+      # Minted even when the check step failed, for the takedowns step; never when the switch
+      # step stopped the job.
+      - name: Mint the mkt-control token
+        id: app
+        if: ${{ !cancelled() && steps.switch.outcome == 'success' }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Write control-state
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/heartbeat.py apply .mkt/heartbeat/plan.json
+
+      # The lower job's plan, from the check step's plan: runs even when apply failed (a pause does
+      # not wait for the control-state write), never when the check step failed.
+      - name: Plan the lower job
+        id: lower
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        env:
+          MKT_GUARDRAILS_LOWER: ${{ vars.MKT_GUARDRAILS_LOWER }}
+          LANE_VARS: ${{ toJSON(vars) }}
+        run: python3 scripts/control/lower.py plan --plan .mkt/heartbeat/plan.json
+
+      # The takedown dispatch and its pages. It reads no plan, so it runs even when check or
+      # apply failed: a takedown's 2-hour target does not wait for a green run.
+      - name: Dispatch takedowns
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          LANE_VARS: ${{ toJSON(vars) }}
+        run: python3 scripts/control/heartbeat.py takedowns
+
+      # The daily T1 digest issue. Runs even when the control-state write failed, never when the
+      # switch step stopped the job.
+      - name: T1 digest
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+        run: python3 scripts/control/heartbeat.py lanes
+
+      # The daily owner audit (build plan 5.5, milestone M1; heartbeat.py item h): one page per
+      # whole day that lists the ruleset bypasses and the control-state commits that are not the
+      # control App's own writes. GITHUB_TOKEN reads and pages; GitHub may refuse it the rule
+      # suites (build plan Q25), and then the page lists the direct pushes to main instead. Last
+      # in the job, so a red audit never stops the control-state write. Hourly runs only.
+      - name: Daily audit
+        if: ${{ !cancelled() && steps.switch.outcome == 'success' && github.event.schedule != '*/15 * * * *' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+        run: python3 scripts/control/heartbeat.py audit
+
+  # G4b: the Budget Controller's lower-only job, no model (see the header). One matrix job per
+  # planned lane in the environment lane-<slug> of that lane; the matrix comes from check's
+  # planner step. It runs even when check's apply failed: a pause never waits for a green run.
+  lower:
+    name: lower
+    needs: check
+    if: ${{ !cancelled() && vars.MKT_CONTROL_ENABLED == 'true' && vars.MKT_GUARDRAILS_LOWER == 'true' && needs.check.outputs.lower_lanes != '' && needs.check.outputs.lower_lanes != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.check.outputs.lower_lanes) }}
+    runs-on: ubuntu-latest
+    # lane-<slug> of the planned lane (deployment branch main): its key secret and the App secrets.
+    environment: ${{ matrix.lane.environment }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      MKT_TZ: ${{ vars.MKT_TZ }}
+      MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      # The pauses of this lane, with the lane's spend-scope key (lower.py removes it from its own
+      # environment first and never prints it) and the App token for the ledger line and pages.
+      - name: Pause through the lane
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          LOWER_LANE: ${{ matrix.lane.id }}
+          LOWER_PAUSES: ${{ needs.check.outputs.lower_pauses }}
+          LOWER_LANE_KEY: ${{ secrets[matrix.lane.key] }}
+          LANE_VARS: ${{ toJSON(vars) }}
+          MKT_GUARDRAILS_LOWER: ${{ vars.MKT_GUARDRAILS_LOWER }}
+        run: python3 scripts/control/lower.py job --workflow heartbeat
+
+  # A planned pause is never lost silently. When check planned a lane and the lower job did not end
+  # in success (a failure before lower.py ran, such as an App token that cannot be minted in an
+  # empty lane-<slug>, opens no page of its own), this job opens one page per day listing every
+  # planned pause to pause by hand: the trigger stays fired, so no later run plans it again. No
+  # environment and no secret: GITHUB_TOKEN with issues write.
+  lower-failed:
+    name: lower-failed
+    needs:
+      - check
+      - lower
+    if: ${{ !cancelled() && vars.MKT_CONTROL_ENABLED == 'true' && needs.check.outputs.lower_lanes != '' && needs.check.outputs.lower_lanes != '[]' && needs.lower.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      MKT_TZ: ${{ vars.MKT_TZ }}
+      MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require
+
+      - name: Page the planned pauses
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOWER_LANES: ${{ needs.check.outputs.lower_lanes }}
+          LOWER_PAUSES: ${{ needs.check.outputs.lower_pauses }}
+          LOWER_RESULT: ${{ needs.lower.result }}
+        run: python3 scripts/control/lower.py failed

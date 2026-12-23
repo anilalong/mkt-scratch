@@ -1,0 +1,11 @@
+{
+  "freezes": [
+    {"scope": "agent", "target": "content_writer", "control": "compliance_policy_reviewer", "reason": "Instruction-like text in a fetched input reached a draft."}
+  ],
+  "demotions": [
+    {"agent": "seo_strategist", "control": "agent_evaluator", "reason": "Fabricated source in a merged card."}
+  ],
+  "comments": [
+    {"pr": 41, "body": "This T2 pull request is stale after 72 hours and will be closed tomorrow."}
+  ]
+}

@@ -1,0 +1,106 @@
+# Payments snapshot, no model (docs/CONTRACTS.md section 28; runbook: runbooks/payments.md).
+# Once a day, job fetch asks the payment tool for the last 35 days and keeps totals only: one
+# row per day, plan, country and currency with gross, refunds, the payment count and the refund
+# count. No customer id, email or order id has a key in the snapshot, and a country with fewer
+# than 3 payments in the window is summed into "(other)". Job commit checks the snapshot again
+# and commits it to the branch data with the mkt-control App token
+# (scripts/control/data_pull_payments.py). Sessions read a snapshot only through
+# scripts/read_snapshot.sh, which copies it into inputs/untrusted/.
+#
+# Two jobs, so no job holds both the payments key and the App token. fetch runs in the Actions
+# environment data-payments (deployment branches: main only), whose only secret is the
+# read-only key PAYMENTS_API_KEY; its variable PAYMENTS_TOOL names the adapter. commit runs in
+# the environment control with the App token and no payments key. Only fetch names
+# data-payments.
+#
+# Off by default: every job is skipped (no runner) until the repository variable
+# MKT_DATA_PAYMENTS_ENABLED is exactly `true`; the first run step decides exactly. Values reach
+# the scripts only through env, never inside a run line. Every action is pinned to a full
+# commit SHA, the pins of packs/eng/WORKFLOWS.md.
+name: data-pull-payments
+
+on:
+  schedule:
+    - cron: "53 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: data-pull-payments
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    name: fetch
+    if: vars.MKT_DATA_PAYMENTS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: data-payments
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the switch and main
+        env:
+          MKT_DATA_PAYMENTS_ENABLED: ${{ vars.MKT_DATA_PAYMENTS_ENABLED }}
+          RUN_REF: ${{ github.ref }}
+        run: python3 scripts/control/data_pull_payments.py require
+
+      - name: Read the payment tool
+        env:
+          PAYMENTS_TOOL: ${{ vars.PAYMENTS_TOOL }}
+          PAYMENTS_API_KEY: ${{ secrets.PAYMENTS_API_KEY }}
+        run: python3 scripts/control/data_pull_payments.py fetch --out .mkt/data-pull/pay
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: data-pull-pay
+          path: .mkt/data-pull/pay
+          include-hidden-files: "true"
+          if-no-files-found: error
+          retention-days: "1"
+
+  commit:
+    name: commit
+    needs: fetch
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Download the snapshot
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: data-pull-pay
+          path: .mkt/data-pull/pay
+
+      - name: Check the snapshot
+        run: python3 scripts/control/data_pull_payments.py check --dir .mkt/data-pull/pay
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit to the data branch
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/data_pull_payments.py commit --dir .mkt/data-pull/pay

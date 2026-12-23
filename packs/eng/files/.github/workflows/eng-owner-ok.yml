@@ -1,0 +1,64 @@
+# eng-owner-ok: records your owner labels on the head commit you saw, no model (plan 6.6;
+# eng/WORKFLOWS.md; code: eng/core/control/owner_label.py).
+#
+# When you add owner-ok or eng-overturned to a pull request into main, the job posts the commit
+# status eng/owner-ok (or eng/overturned) with the state success on the event's head commit, as
+# github-actions[bot]. That commit is the one you saw. A new push needs a new label: the status
+# stays on the old commit. eng-paths and privacy-guard read eng/owner-ok for a gated change
+# (eng/core/checks/owner_ok.py); eng-review reads its own overturn rules (eng_review.py).
+#
+# Only the newest status counts, so the job also takes a record back:
+#   - When anyone removes the label, it posts the state failure on the event's head commit.
+#   - When another account adds the label, it posts the state failure, removes the label and opens
+#     a page.
+#   - While ENG_OWNER_LOGIN is unset, nothing is recorded: the label is removed, a page opens and
+#     the run is red.
+#
+# A re-run keeps the first run's event, so a labeled event records only in the run's first attempt
+# or in a re-run that you started (GITHUB_RUN_ATTEMPT, GITHUB_TRIGGERING_ACTOR, set by GitHub in
+# every job). A re-run that anyone else starts records nothing.
+#
+# pull_request_target runs this file and the script from main; nothing from the pull request is
+# checked out or run. The event fields reach the script through env only. No secret, no
+# environment: GITHUB_TOKEN posts the status, removes a label and opens a page.
+# Not verified: no run on GitHub yet (Actions on airalong is blocked, plan Y2).
+name: eng-owner-ok
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  record:
+    name: record
+    if: github.event.label.name == 'owner-ok' || github.event.label.name == 'eng-overturned'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # pull-requests: write as well as issues: write: GitHub may refuse a GITHUB_TOKEN label change on a pull request
+    # without it (not verified; eng/COMPAT.md row EF8).
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Record the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+          EVENT_SENDER: ${{ github.event.sender.login }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+        run: python3 eng/core/control/owner_label.py record

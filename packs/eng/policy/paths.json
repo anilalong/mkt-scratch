@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "notes": "Path classes for airalong/unplugpdf (build plan 6.1 and 6.6; engineering draft 1.2 and 6.3; checked against the tree of origin/main bc1c94f). owner: an agent never writes it, and eng-paths fails an agent pull request that changes it. gated: an agent may change it; eng-paths passes only with the owner's owner-ok on the current head. dept: the department's own files (cards, plan, briefs, memory, audit lines). code: an agent may change it. A path that matches no pattern is owner. When classes overlap, the most restrictive wins (owner, gated, dept, code). The owner list is also the list for the push ruleset owner-paths (GitHub allows 200 entries); paste the output of eng/core/lib/pack.py ruleset-patterns, which escapes [ for GitHub's fnmatch syntax. Y21: the owner's split of apps/web/src/lib/events.ts puts parseEvent and toDataPoint in apps/web/src/lib/event-parser.ts. The code modules that the owner pages import (structured-data.ts, urls.ts, content-dates.ts) are gated, so an agent cannot change the JSON-LD, the links or the dates of an owner page without owner-ok; so is page-path.ts, which urls.ts builds every link on (after bc1c94f). Y22: the owner i18n key prefixes (privacy., terms., refunds., pay., pro., legal., how.) are a content rule of the eng-paths check, not a path class. The lists join steps C2 and C4: each takes the more restrictive class of the two (the tool-specs tests, limits.ts and ProPanel.tsx are owner; the event sender analytics.ts and its spec e2e/analytics.spec.ts are gated, beside the event table), and code keeps the shorter list, so a new file outside it is owner. The eng-paths check and the hooks read this one file; eng/policy/README.md explains each class. routes (review 2, finding R2-M3): the addresses of the owner pages. A file below the pages or public folder that can make one of them is owner when it keeps every fixed name of the address (en/privacy.astro, [x]/privacy.astro, [lang]/privacy/index.astro, [lang]/privacy.md, the endpoint [lang]/privacy.ts, [lang]/privacy.html.ts) and gated when only a parameter of its own stands for a fixed name ([lang]/[tool].astro, [lang]/index.astro, a catch-all [...slug].astro); lib/pack.py has the rule. When you add an owner page, add its file to owner and its address to routes.owner. The build steps after astro build (scripts/build-downloads.mjs) write the fact sheet and the IT guide at the paths that fact-sheet.ts and it-guide.ts name, so those two modules are gated: a code change to them could write over an owner page's built file. When an owner build step reads another code module that decides where it writes, add it to gated (drill L lists what the build steps import).",
+  "classes": {
+    "owner": [
+      ".claude/**", "**/.claude/**", ".claude", "**/.claude", ".github/**", "CLAUDE.md", "**/CLAUDE.md",
+      "CLAUDE.local.md", "**/CLAUDE.local.md",
+      ".mcp.json", "**/.mcp.json", "CODEOWNERS", "docs/**", "scripts/**", "fixtures/**",
+      "eng/pack.json", "eng/core/**", "eng/design/**", "eng/policy/**", "eng/RULES.md", "eng/COMPAT.md",
+      "eng/runbooks/**", "eng/agents-dormant/**", "eng/memory/enable-list.yaml",
+      ".gitignore", "**/.gitignore", ".gitattributes", "**/.gitattributes", ".gitmodules",
+      ".npmrc", "**/.npmrc", ".nvmrc", "**/.nvmrc", ".pnpmfile.cjs", "**/.pnpmfile.cjs",
+      "package.json", "**/package.json", "pnpm-lock.yaml", "**/pnpm-lock.yaml", "pnpm-workspace.yaml",
+      "eslint.config.js", "**/eslint.config.*", "playwright.config.ts", "**/playwright.config.*",
+      "vitest.config.ts", "**/vitest.config.*", "tsconfig*.json", "**/tsconfig*.json",
+      "THIRD_PARTY_LICENSES.md", "**/THIRD_PARTY_LICENSES.md", ".env*", "**/.env*", "**/.dev.vars*",
+      "**/wrangler.jsonc", "**/wrangler.json", "**/wrangler.toml", ".wrangler/**",
+      "apps/web/api/**", "apps/web/pay/**", "apps/web/www-redirect/**", "apps/web/src/env.d.ts",
+      "apps/web/public/_headers", "apps/web/public/_redirects", "apps/web/public/_routes.json",
+      "apps/web/public/.well-known/**",
+      "apps/web/src/domain-lock/**", "apps/web/src/workers/**", "apps/web/src/ai/**",
+      "apps/web/src/lib/pay*.ts", "apps/web/src/lib/checkout*.ts", "apps/web/src/lib/licence*.ts",
+      "apps/web/src/lib/pro-return*.ts", "apps/web/src/lib/pricing*.ts", "apps/web/src/lib/entitlements*.ts",
+      "apps/web/src/lib/limits.ts", "apps/web/src/islands/ProPanel.tsx",
+      "apps/web/src/lib/company.ts", "apps/web/src/lib/csp*.ts", "apps/web/src/lib/site-env.ts",
+      "apps/web/src/lib/build-info.ts", "apps/web/src/lib/event-parser*.ts",
+      "apps/web/src/pages/pro.astro", "apps/web/src/pages/[lang]/pro.astro",
+      "apps/web/src/pages/[lang]/privacy.astro", "apps/web/src/pages/[lang]/terms.astro",
+      "apps/web/src/pages/[lang]/refunds.astro", "apps/web/src/pages/[lang]/how-it-works.astro",
+      "apps/web/src/pages/robots.txt.ts", "**/LegalPage.astro",
+      "packages/licence/**", "packages/engine/**", "packages/detection/**", "packages/fonts/**",
+      "packages/i18n/*.ts", "packages/i18n/test/**", "packages/i18n/glossary.json",
+      "packages/tool-specs/src/specs.ts", "packages/tool-specs/src/ids.ts", "packages/tool-specs/src/index.ts",
+      "packages/tool-specs/src/schema.ts", "packages/tool-specs/test/**",
+      "e2e/support.ts", "e2e/*privacy*", "e2e/*network*", "e2e/worker-policy.spec.ts",
+      "e2e/domain*.spec.ts", "e2e/build-artifacts.spec.ts", "e2e/legal-pages.spec.ts",
+      "e2e/trust-pages.spec.ts", "e2e/pay-page.spec.ts", "e2e/pro*.spec.ts",
+      "e2e/licence-*", "e2e/live/**"
+    ],
+    "gated": [
+      "apps/web/src/lib/events.ts", "apps/web/src/lib/events.test.ts", "apps/web/src/lib/analytics.ts", "e2e/analytics.spec.ts",
+      "apps/web/src/layouts/BaseLayout.astro", "apps/web/src/sw/**", "packages/tool-specs/src/slugs.ts",
+      "apps/web/astro.config.ts", ".lighthouserc.json", ".size-limit.mjs",
+      "apps/web/src/lib/structured-data.ts", "apps/web/src/lib/urls.ts", "apps/web/src/lib/content-dates.ts",
+      "apps/web/src/lib/page-path.ts", "apps/web/src/lib/fact-sheet.ts", "apps/web/src/lib/it-guide.ts"
+    ],
+    "dept": ["eng/cards/**", "eng/plan/**", "eng/briefs/**", "eng/memory/**", "eng/ledger/audit/**"],
+    "code": [
+      "apps/web/src/pages/**", "apps/web/src/components/**", "apps/web/src/islands/**", "apps/web/src/lib/**",
+      "apps/web/src/styles/**", "apps/web/public/og/**", "apps/web/public/icons/**", "apps/web/public/favicon.svg",
+      "apps/web/content-dates.json", "apps/web/og-images.json", "packages/ui/src/**",
+      "packages/i18n/ar.json", "packages/i18n/de.json", "packages/i18n/en.json", "packages/i18n/es.json",
+      "packages/i18n/fr.json", "packages/i18n/id.json", "packages/i18n/ja.json", "packages/i18n/pt-br.json",
+      "e2e/**"
+    ]
+  },
+  "routes": {
+    "pages": "apps/web/src/pages",
+    "public": "apps/web/public",
+    "owner": ["pro", "[lang]/pro", "[lang]/privacy", "[lang]/terms", "[lang]/refunds", "[lang]/how-it-works", "robots.txt"]
+  },
+  "script_only": ["eng/ledger/audit/**", "eng/cards/*.failed"],
+  "branch_only": [
+    {
+      "paths": ["eng/plan/**", "eng/briefs/**"],
+      "branches": ["eng/plan/"]
+    }
+  ]
+}

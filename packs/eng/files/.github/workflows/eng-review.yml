@@ -1,0 +1,247 @@
+# eng-review: the Code Reviewer, the status eng/review (plan 6.6; decisions Y28, Y29;
+# eng/WORKFLOWS.md; code: eng/core/control/eng_review.py; prompt:
+# .github/eng-control/prompts/code-review.md).
+#
+# pull_request_target runs this file and the scripts from main, so a pull request cannot rewrite the
+# job that holds the API key. No job runs code from the pull request: precheck fetches the head as
+# git objects and copies the changed files and their diffs into a review bundle. Every event field
+# that a pull request author controls (branch name, labels) reaches a script through env only.
+#
+# Jobs:
+#   precheck  no model, no secret. Posts pending, then decides the mode (eng_review.py): a fork
+#             (failure), your own pull request (success "not applicable"), your overturn (success
+#             "overturned by owner (PR #<n>)"), the switch off (failure), a draft (pending), or a
+#             review (pending; uploads the bundle). A labeled or unlabeled event runs only for
+#             eng-overturned: removing the label posts failure "overturn taken back" and reviews
+#             again. A re-run that someone other than you started (GITHUB_RUN_ATTEMPT above 1,
+#             GITHUB_TRIGGERING_ACTOR not ENG_OWNER_LOGIN; both are set by GitHub in every job)
+#             posts nothing and runs no model: a re-run replays the first run's event, and the
+#             model must not be rolled again until it passes.
+#   review    model. First installs the pinned Claude Code without its install scripts and checks
+#             both tarballs against pinned sha512 values, in a step with no secret. Then runs
+#             claude -p as ROLE=control through eng/core/control/run_model.sh, with sonnet, at most
+#             30 turns, 1.50 USD and 20 minutes (Y28). Only that step holds ANTHROPIC_API_KEY. The
+#             session may write only .mkt/control/eng-review.json (eng/pack.json control_files; the
+#             hooks enforce it). A new Claude Code version is a pull request of yours that changes
+#             CLAUDE_VERSION and both integrity values together (npm view <package>@<version>
+#             dist.integrity).
+#   post      no model, no secret. Validates the verdict (missing or invalid is a block), adds the
+#             post rules, posts eng/review as github-actions[bot] and upserts the comment marked
+#             <!-- eng-review -->.
+#
+# Secret: only review reads one, ANTHROPIC_API_KEY, from the Actions environment eng-control
+# (deployment branches: main only; the engineering Console workspace's key, O12).
+# pull_request_target runs with GITHUB_REF = main, so it passes that rule. Never put the key in a
+# repository secret: on GitHub Free a workflow on any branch could read it (Y28).
+#
+# Switch: until ENG_REVIEW_ENABLED is exactly `true`, precheck posts failure "not enabled yet" on
+# agent pull requests and never asks for the model.
+#
+# Overturn: comment `overturned: <reason>` first, then add the label eng-overturned. It covers the
+# head commit you saw; a new push gets a new review.
+name: eng-review
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  precheck:
+    name: precheck
+    if: (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'eng-overturned'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: write
+    outputs:
+      mode: ${{ steps.precheck.outputs.mode }}
+      needs_model: ${{ steps.precheck.outputs.needs_model }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR_DRAFT: ${{ github.event.pull_request.draft }}
+      PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+      EVENT_ACTION: ${{ github.event.action }}
+      EVENT_LABEL: ${{ github.event.label.name }}
+      EVENT_SENDER: ${{ github.event.sender.login }}
+      ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+      ENG_BOT_LOGIN: ${{ vars.ENG_BOT_LOGIN }}
+      ENG_REVIEW_ENABLED: ${{ vars.ENG_REVIEW_ENABLED }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch the pull request head as data
+        run: git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
+
+      - name: Decide the mode
+        id: precheck
+        run: python3 eng/core/control/eng_review.py precheck --post --out-dir .mkt/precheck
+
+      - name: Upload the precheck result
+        if: steps.precheck.outputs.mode == 'review'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: eng-review-precheck
+          path: .mkt/precheck/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+      # cannot-run already posted its own error status, which names the missing variable.
+      - name: Post an error status when the precheck could not run
+        if: failure() && steps.precheck.outputs.mode != 'cannot-run'
+        run: python3 eng/core/control/github.py post-status "$HEAD_SHA" error eng/review "eng-review could not run; see the workflow run" "$RUN_URL"
+
+  review:
+    name: review
+    needs: precheck
+    if: needs.precheck.outputs.needs_model == 'true'
+    runs-on: ubuntu-latest
+    environment: eng-control
+    timeout-minutes: 35
+    concurrency:
+      group: eng-review-model-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # The pinned Claude Code and the sha512 integrity of its two npm tarballs (registry dist.integrity, read
+      # 2026-10-21). Change all three together, by your own pull request.
+      CLAUDE_VERSION: 2.1.296
+      CLAUDE_INTEGRITY: sha512-OX/k/rpcthMqnFKOWcpNcbiLsMKtAjLOpQNJHlYiDCFUznWCIwdRTyl/p9SdHVrsrzZuPMCNqZjnpakIni6upw==
+      CLAUDE_NATIVE_INTEGRITY: sha512-+m01urgelnI+VJxPaKPEK0wixgq42uZ8PeCaUk5tX/8YoDBvSmC/REVQG2jQfJAr8dxunpjJ600FvLrcj1WWTw==
+      MKT_CONTROL_MODEL: sonnet
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the checkout of main
+        run: |
+          for f in eng/core/control/render_prompt.py eng/core/control/run_model.sh .github/eng-control/prompts/code-review.md; do
+            if [ ! -f "$f" ]; then
+              echo "eng-review: $f is missing on main."
+              exit 1
+            fi
+          done
+          if [ "$(git rev-parse HEAD)" = "$PR_HEAD_SHA" ]; then
+            echo "eng-review: the pull request head is checked out; check out main instead."
+            exit 1
+          fi
+          mkdir -p .mkt/control
+
+      - name: Download the bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: eng-review-precheck
+          path: .mkt/control
+
+      - name: Render the prompt
+        run: python3 eng/core/control/render_prompt.py code-review .mkt/control/vars.json --templates .github/eng-control/prompts --out .mkt/control/prompt.md
+
+      # No secret in this step. npm pack downloads the two tarballs without running anything; each must match its
+      # pinned sha512 before npm installs it with --ignore-scripts. The wrapper's own install.cjs (from the checked
+      # tarball) then puts the native binary in place, which its postinstall script would have done.
+      - name: Install the pinned Claude Code
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          wrapper="$(cd "$dir" && npm pack --silent "@anthropic-ai/claude-code@${CLAUDE_VERSION}")"
+          native="$(cd "$dir" && npm pack --silent "@anthropic-ai/claude-code-linux-x64@${CLAUDE_VERSION}")"
+          check() {
+            got="sha512-$(openssl dgst -sha512 -binary "$dir/$1" | openssl base64 -A)"
+            if [ "$got" != "$2" ]; then
+              echo "eng-review: $1 does not match its pinned sha512; nothing is installed."
+              exit 1
+            fi
+          }
+          check "$wrapper" "$CLAUDE_INTEGRITY"
+          check "$native" "$CLAUDE_NATIVE_INTEGRITY"
+          npm install --global --ignore-scripts --omit=optional --no-audit --no-fund --loglevel=error "$dir/$native" "$dir/$wrapper"
+          node "$(npm root --global)/@anthropic-ai/claude-code/install.cjs"
+          have="$(claude --version 2>/dev/null | head -n 1)"
+          case "$have" in
+            "${CLAUDE_VERSION}"*) echo "eng-review: claude ${CLAUDE_VERSION} installed" ;;
+            *) echo "eng-review: claude reports '${have}', expected ${CLAUDE_VERSION}"; exit 1 ;;
+          esac
+
+      - name: Review with the Code Reviewer
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MKT_CLAUDE_VERSION: ${{ env.CLAUDE_VERSION }}
+        run: bash eng/core/control/run_model.sh --name eng-review --max-turns 30 --max-budget-usd 1.50 --timeout-seconds 1200
+
+      - name: Upload the verdict
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: eng-review-model
+          path: .mkt/control/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+  post:
+    name: post
+    needs: [precheck, review]
+    if: ${{ !cancelled() && needs.precheck.outputs.needs_model == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      # The precheck's own copy: the copy inside the model artifact could have been edited by the session.
+      - name: Download the precheck result
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: eng-review-precheck
+          path: .mkt/precheck
+
+      # Missing when the review job failed before its upload; the verdict is then a no-verdict block.
+      - name: Download the verdict
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: eng-review-model
+          path: .mkt/control
+
+      - name: Validate and post
+        run: python3 eng/core/control/eng_review.py post --precheck .mkt/precheck/precheck.json --verdict .mkt/control/eng-review.json --run-json .mkt/control/run.json --out-dir .mkt/post --post
+
+      - name: Post an error status when the result could not be posted
+        if: failure()
+        run: python3 eng/core/control/github.py post-status "$HEAD_SHA" error eng/review "eng-review could not post its result; see the workflow run" "$RUN_URL"

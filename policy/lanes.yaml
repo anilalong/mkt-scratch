@@ -1,0 +1,29 @@
+# policy/lanes.yaml: the write-live lanes (roadmap Phase 4; docs/CONTRACTS.md section 22).
+# Written by scripts/new_lane.sh (owner tool) together with .github/workflows/ship-<slug>.yml
+# and undo-<slug>.yml, rendered from .github/lane-templates/. Do not edit it by hand:
+# scripts/new_lane.sh --check fails on any difference, and ship.py and undo.py refuse a file
+# whose derived names (slug, environment, variables) are not the ones the id gives.
+#
+#   id                <tool slug>:<scope slug>; a WL or spend lane of policy/scopes.yaml for
+#                     each agent (dryrun:* lanes are exempt: they never reach a vendor)
+#   adapter           the module under scripts/lanes/ that performs the action
+#   agents            the doers whose actions/<brief_id>.json this lane ships (comma list)
+#   channel           the channel a kill or freeze row may name for this lane; empty: every
+#                     channel row matches (fail closed)
+#   undo              yes: undo-<slug>.yml exists and the adapter implements undo()
+#   environment       the Actions environment (deployment branches: main) holding the lane key
+#                     and the mkt-control App secrets
+#   key_variable      the lane key's secret name in that environment
+#   enabled_variable  the lane switch; exactly true opens the lane, anything else keeps it shut
+#   t1_variable       the T1 switch: a push to live/<slug> ships only while it is exactly true
+lanes:
+  - id: dryrun:noop
+    slug: dryrun-noop
+    adapter: lanes.dryrun_noop
+    agents: positioning_messaging_specialist
+    channel: dryrun
+    undo: yes
+    environment: lane-dryrun-noop
+    key_variable: MKT_LANE_DRYRUN_NOOP_KEY
+    enabled_variable: MKT_LANE_DRYRUN_NOOP_ENABLED
+    t1_variable: MKT_LANE_DRYRUN_NOOP_T1

@@ -1,0 +1,81 @@
+# policy/mandate.yaml: the mandate. The one file you approve (docs/CONTRACTS.md section 29).
+#
+# It says who approves the work of each department and the limits the department works inside.
+# It changes only by your own pull request, so a change here is your approval. The required check
+# mandate-check reads every change: the form holds, every envelope is at or under the intake caps,
+# every ceiling is on the ladder, and every commit of the pull request is yours.
+#
+# Do not edit by hand when a tool can write it: scripts/fill_mandate.sh sets a value, fills the
+# envelopes from the intake or applies an ask, and writes this form. An empty value ("") means
+# "not set": the rule of today applies. A file that does not parse, or that breaks a rule, counts as
+# mode A for every department with nothing delegated (fail closed).
+# Parsed by scripts/lib/miniyaml.py, so keep to its subset: flat "key: value" lines.
+
+# The form of this file. A number the code does not know is an error.
+schema: 1
+
+# The objective. period is the month the target is for (YYYY-MM), net_revenue_target_usd a whole
+# number of USD: payments minus refunds, paid spend, agent and tool cost. The five limits are the
+# counter-metrics that revenue may not be bought past. Empty: the number of the guardrail row
+# applies (guardrails.yaml, rows g08 to g11).
+objective:
+  period: ""
+  net_revenue_target_usd: ""
+  refund_rate_max_pct: ""
+  unsubscribe_rate_max_pct: ""
+  complaint_rate_max_pct: ""
+  store_rating_min: ""
+  retention_min_pct: ""
+
+# The circuit breakers. overturn_rate_max_pct: the share of delegated approvals that the weekly
+# audit sample may overturn before a department drops to mode A. check_in_days: how long the
+# workforce runs without your check-in before live actions and spend pause (1 to 30).
+limits:
+  overturn_rate_max_pct: 5
+  check_in_days: 10
+
+# The highest level an agent reaches without you: L0 (you confirm every promotion, as today),
+# L1 or L2. A lane row below may set its own. This release supports up to L1.
+ceiling: L0
+
+# One row for each department of design/spec.json.
+#   mode       A: you approve everything, as today. B: the controls approve the classes of the
+#              delegation table. C: mode B and live actions on named lanes. D: mode C and spend
+#              inside the envelope. This release supports up to B. A circuit breaker turns a mode
+#              down; only you turn it up.
+#   headcount  the number of agents of the department that may be awake. Empty: the cap of the
+#              spec. It never raises that cap.
+#   paid_usd   the monthly envelope of paid spend, whole USD. Empty: none of its own.
+#   agent_usd  the monthly envelope of agent cost, whole USD. Empty: none of its own.
+# The envelopes together stay at or under the two caps of memory/00-intake.md.
+departments:
+  - id: office
+    mode: A
+    headcount: ""
+    paid_usd: ""
+    agent_usd: ""
+  - id: marketing
+    mode: A
+    headcount: ""
+    paid_usd: ""
+    agent_usd: ""
+  - id: finance
+    mode: A
+    headcount: ""
+    paid_usd: ""
+    agent_usd: ""
+
+# The classes of work the controls may approve in a department at mode B or above, each with
+# the level its agent needs (L0, L1 or L2). A row is two lines:
+#   - class: plan       one of: plan, brief, memory, draft, report, directive, claim-fact
+#     level: L1
+# Empty ([]): nothing is delegated.
+delegation: []
+
+# A lane of policy/lanes.yaml with its own ceiling or its own envelope of paid spend. A row is
+# three lines:
+#   - id: <tool slug>:<scope slug>
+#     ceiling: L1
+#     paid_usd: ""
+# Empty ([]): no lane has its own.
+lanes: []

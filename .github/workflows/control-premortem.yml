@@ -1,0 +1,192 @@
+# control-premortem: three failure modes for a plan pull request, as one PR comment.
+# Rules: docs/CONTRACTS.md sections 16.1, 16.3 and 16.4. Code: scripts/control/post_premortem.py;
+# the model step is .github/actions/control-model with the prompt .github/control/prompts/premortem.md.
+#
+# Runs when a pull request into main gets the label `plan`. pull_request_target runs this file
+# and the scripts from main; nothing from the pull request runs. Event fields a pull request
+# author controls reach scripts through env only.
+#
+# Jobs (the model job is review):
+#   prepare  no model. Fetches the head as git objects and builds the review bundle of the
+#            plan/ and briefs/ changes. A separate job, so the model job never holds a
+#            checkout with stored git credentials.
+#   review   model. agent_evaluator writes .mkt/control/premortem.json (exactly three modes).
+#   post     no model. Validates the file and upserts the <!-- control-premortem --> comment.
+#
+# Secrets: only review reads one (ANTHROPIC_API_KEY), from the Actions environment `control`
+# (deployment branches: main only; pull_request_target runs with GITHUB_REF = main).
+# Switch: until MKT_CONTROL_ENABLED is exactly `true` this workflow does nothing. prepare's
+# `if` skips it without a runner while the variable is unset; its first step
+# (scripts/control/switch.py require) stops a value GitHub's case-blind `==` let through.
+# Model limits: prepare resolves MKT_PREMORTEM_MAX_TURNS, MKT_PREMORTEM_MAX_BUDGET_USD and
+# MKT_PREMORTEM_TIMEOUT_MINUTES with scripts/control/limits.py (defaults 20, 1.00, 15).
+name: control-premortem
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [labeled]
+
+permissions: {}
+
+# Only a `plan` label run joins the pull request's group, so adding a second label during the
+# review cannot cancel the pre-mortem; a new `plan` label (removed and added again) replaces
+# the run in progress. Every other label gets a group of its own run, and its jobs skip.
+concurrency:
+  group: control-premortem-${{ github.event.pull_request.number }}-${{ github.event.label.name == 'plan' && 'plan' || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    name: prepare
+    if: vars.MKT_CONTROL_ENABLED == 'true' && github.event.label.name == 'plan' && github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      needs_model: ${{ steps.prepare.outputs.needs_model }}
+      max_turns: ${{ steps.limits.outputs.max_turns }}
+      max_budget_usd: ${{ steps.limits.outputs.max_budget_usd }}
+      timeout_seconds: ${{ steps.limits.outputs.timeout_seconds }}
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the model limits
+        id: limits
+        env:
+          MKT_PREMORTEM_MAX_TURNS: ${{ vars.MKT_PREMORTEM_MAX_TURNS || '20' }}
+          MKT_PREMORTEM_MAX_BUDGET_USD: ${{ vars.MKT_PREMORTEM_MAX_BUDGET_USD || '1.00' }}
+          MKT_PREMORTEM_TIMEOUT_MINUTES: ${{ vars.MKT_PREMORTEM_TIMEOUT_MINUTES || '15' }}
+        run: python3 scripts/control/limits.py premortem
+
+      - name: Fetch the pull request head as data
+        run: git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
+
+      - name: Build the plan bundle
+        id: prepare
+        run: python3 scripts/control/post_premortem.py prepare --out-dir .mkt/premortem
+
+      - name: Upload the plan bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: control-premortem-prepare
+          path: .mkt/premortem/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  review:
+    name: review
+    needs: prepare
+    if: needs.prepare.outputs.needs_model == 'true'
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      MKT_CLAUDE_VERSION: ${{ vars.MKT_CLAUDE_VERSION || '2.1.296' }}
+      MKT_CONTROL_MODEL: ${{ vars.MKT_CONTROL_MODEL || 'sonnet' }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the plan bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: control-premortem-prepare
+          path: .mkt/control
+
+      - name: Pre-mortem by agent_evaluator
+        uses: ./.github/actions/control-model
+        with:
+          name: premortem
+          prompt: premortem
+          vars-file: .mkt/control/vars.json
+          max-turns: ${{ needs.prepare.outputs.max_turns }}
+          max-budget-usd: ${{ needs.prepare.outputs.max_budget_usd }}
+          timeout-seconds: ${{ needs.prepare.outputs.timeout_seconds }}
+
+  post:
+    name: post
+    needs: [prepare, review]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      NEEDS_MODEL: ${{ needs.prepare.outputs.needs_model }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the plan bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: control-premortem-prepare
+          path: .mkt/premortem
+
+      # Missing when the review job failed before its upload; the comment then says so.
+      - name: Download the pre-mortem
+        if: needs.prepare.outputs.needs_model == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: control-premortem
+          path: .mkt/control
+
+      - name: Validate and comment
+        run: |
+          if [ "$NEEDS_MODEL" = "true" ]; then
+            python3 scripts/control/post_premortem.py post --verdict .mkt/control/premortem.json \
+              --bundle .mkt/premortem/bundle --post
+          else
+            python3 scripts/control/post_premortem.py post --verdict .mkt/control/premortem.json --no-plan --post
+          fi

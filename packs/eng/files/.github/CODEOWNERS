@@ -1,0 +1,3 @@
+# Every path needs the owner's review (plan 6.6: the main ruleset asks for a code-owner review).
+# Only the owner approves; the machine account never reviews.
+* @anilalong

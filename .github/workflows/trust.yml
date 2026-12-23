@@ -1,0 +1,87 @@
+# trust: write confirmed promotions to control/trust.yaml within 10 minutes of the merge.
+# Rules: docs/CONTRACTS.md sections 16.1 and 16.6. Code: scripts/control/trust_apply.py and
+# scripts/control/ladder.py.
+#
+# Runs when a pull request into main closes merged with the label promotion (the Friday
+# scorecard pull request from control/scorecard/<date>). pull_request_target runs this file and
+# the scripts from main; nothing from the pull request runs. The script re-reads the pull
+# request through the REST API (merged, labels, author, merger, files, commits), reads the
+# proposals block of ledger/scorecards/<date>.md at the merge commit, re-checks every promotion
+# against the ladder and the current control/trust.yaml, and writes each one level up.
+# Controls are never promoted; nothing moves more than one level.
+#
+# One job, no model, the mkt-control App token (it writes control-state). The App secrets come
+# from the Actions environment `control` (deployment branches: main only; pull_request_target
+# runs with GITHUB_REF = main).
+#
+# Switch: until MKT_CONTROL_ENABLED is exactly `true` this workflow does nothing. The job's
+# `if` skips it without a runner while the variable is unset; its first step
+# (scripts/control/switch.py require) stops a value GitHub's case-blind `==` let through, before
+# the App token is minted. The next step (switch.py require-var MKT_BOT_LOGIN) stops the job
+# while MKT_BOT_LOGIN, which has no default (CONTRACTS.md 16.2), is unset, empty or not a GitHub
+# login, also before the token.
+#
+# Concurrency is on the job, not the workflow: every closed pull request starts this workflow,
+# and a workflow-level group would let any third close cancel a promotion run that waits as
+# pending. Only the apply job of a merged promotion pull request joins the group, and
+# queue: max keeps every pending one in order instead of cancelling it.
+name: trust
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  apply:
+    name: apply
+    if: vars.MKT_CONTROL_ENABLED == 'true' && github.event.pull_request.merged == true && contains(github.event.pull_request.labels.*.name, 'promotion')
+    concurrency:
+      group: trust
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require
+
+      - name: Require the machine account login
+        env:
+          MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+        run: python3 scripts/control/switch.py require-var MKT_BOT_LOGIN
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mint the mkt-control token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Write the promotions
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+          MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+          MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+        run: python3 scripts/control/trust_apply.py --pr "$PR_NUMBER"

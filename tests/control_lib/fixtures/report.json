@@ -1,0 +1,23 @@
+{
+  "pr": 12,
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "lines": [
+    {
+      "report": "wbr-2026-12-28",
+      "line": 7,
+      "status": "verified"
+    },
+    {
+      "report": "wbr-2026-12-28",
+      "line": 12,
+      "status": "not_verified",
+      "note": "memory/18-revenue-ledger.md holds no refund row for this week."
+    },
+    {
+      "report": "wbr-2026-12-28",
+      "line": 27,
+      "status": "disagree",
+      "note": "control/memory/12-budget-guardrail-state.md holds 45 for spend to date."
+    }
+  ]
+}

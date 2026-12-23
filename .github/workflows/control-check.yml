@@ -1,0 +1,550 @@
+# control-check: the required commit status control/check on every pull request into main, and
+# into live/<slug> (T1 pull requests, docs/CONTRACTS.md section 23: the live/* ruleset requires
+# control/check and gate/t1; gate-t1 hears that this workflow finished through workflow_run).
+# Rules: docs/CONTRACTS.md sections 16.1 to 16.5. Code: scripts/control/precheck.py,
+# post_check.py and ledger_check.py; the model step is .github/actions/control-model.
+#
+# pull_request_target runs this file and the scripts from main, so a pull request cannot
+# rewrite the job that holds the API key. No job runs code from the pull request: precheck
+# fetches the head as git objects and reads files with git cat-file into a review bundle.
+# Every event field a pull request author controls (branch name, labels) reaches a script
+# through env only, as data.
+#
+# Jobs (the model job is review):
+#   precheck  no model. Posts pending, runs the deterministic rules, then success (owner PR of
+#             this repository, overturned for this head, nothing to check), failure (a fork, a
+#             deterministic block; model skipped) or pending with needs_model=true and the
+#             bundle as an artifact. EVENT_LABEL (the label of a labeled event) is data.
+#   review    model. The control agents review the bundle; writes .mkt/control/control-check.json.
+#   post      no model. Validates the verdict (missing or invalid is a block), merges it with the
+#             precheck, posts success or failure and upserts the <!-- control-check --> comment.
+#   ledger    no model, mkt-control App token. Lines in control/ledger/controls.md on
+#             control-state: block, overturned (label), merged with edited=true|false. After a
+#             model block, the freeze path (CONTRACTS.md 23.9): freeze_commit.py decides the lane
+#             freezes the verdict proposes (compliance_policy_reviewer or
+#             measurement_integrity_auditor, scope lane, a known lane of this pull request, a
+#             block finding by that control) from the precheck's own bundle, and commits each
+#             as a row in control/state.json with one freeze line. The model never writes.
+#             Its first run step stops it red while MKT_BOT_LOGIN (no default, 16.2) is unset,
+#             empty or not a GitHub login.
+#   report    model, only when the pull request carries a business review that passed the precheck
+#             (docs/CONTRACTS.md section 27.3). measurement_integrity_auditor compares each number
+#             line of the review with the file it names; writes .mkt/control/report.json.
+#   report-note  no model, mkt-control App token. Validates that verdict against the precheck's own
+#             list of number lines and writes the control note control/reports/<id>.md on
+#             control-state (scripts/control/report_note.py). The note never changes control/check.
+#   app-copy  no model, mkt-control App token, every open event of a pull request into main or
+#             live/** while the switch is on. Runs last and posts the App's copy of this run's
+#             control/check result under the same context (scripts/control/check_copy.py post),
+#             from the job results and outputs of this run, never from a status read back; the
+#             description ends with " #<pr>", and a re-run of app-copy without precheck posts
+#             error (its outputs are an older attempt's). Its token holds statuses: write only. Any
+#             workflow's GITHUB_TOKEN can post a control/check success as github-actions[bot],
+#             a workflow file pushed on any branch included, so the readers trust only the
+#             App's copy: the main ruleset (source: the mkt-control App), the precheck's
+#             overturn history, owner_merge.py, merge_audit.py, and on T1 the gate, t1_merge.py
+#             and ship.py. After a normal run the App's copy is the newest control/check on the
+#             head; a status anyone posts later is newer and not the App's, so it can block but
+#             never pass.
+#
+# Secrets: review, report, ledger, report-note and app-copy are the only jobs that read one, and they declare the
+# Actions environment `control` (deployment branches: main only), which holds ANTHROPIC_API_KEY
+# and the App secrets. pull_request_target runs with GITHUB_REF = main, so they pass that rule.
+#
+# Switch: until MKT_CONTROL_ENABLED is exactly `true`, precheck posts failure "control plane
+# not enabled yet" on agent pull requests (owner PRs keep "not applicable"), and its output
+# enabled=false keeps review, report, ledger, report-note and app-copy off: no model, no App token,
+# no App copy.
+#
+# Model limits: precheck resolves MKT_CHECK_MAX_TURNS, MKT_CHECK_MAX_BUDGET_USD and
+# MKT_CHECK_TIMEOUT_MINUTES with scripts/control/limits.py (defaults 40, 2.00, 20; ceilings
+# 60, 5.00, 45) and passes them to review as job outputs.
+#
+# Concurrency: one run per pull request. A new event cancels the run in progress, because the
+# newest run reads the current head and labels. A closed event has its own group and is never
+# cancelled, so the merged line is not lost.
+name: control-check
+
+on:
+  pull_request_target:
+    branches: [main, "live/**"]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, closed]
+
+permissions: {}
+
+concurrency:
+  group: control-check-${{ github.event.pull_request.number }}-${{ github.event.action == 'closed' && 'closed' || 'open' }}
+  cancel-in-progress: ${{ github.event.action != 'closed' }}
+
+jobs:
+  precheck:
+    name: precheck
+    if: github.event.action != 'closed' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      mode: ${{ steps.precheck.outputs.mode }}
+      state: ${{ steps.precheck.outputs.state }}
+      needs_model: ${{ steps.precheck.outputs.needs_model }}
+      enabled: ${{ steps.precheck.outputs.enabled }}
+      # true when the pull request carries a business review that passed the precheck (section 27.3).
+      report: ${{ steps.precheck.outputs.report }}
+      # The attempt that judged: app-copy posts error when it runs in another attempt (a re-run of
+      # app-copy or post alone keeps this job's old outputs; check_copy.py).
+      attempt: ${{ github.run_attempt }}
+      max_turns: ${{ steps.limits.outputs.max_turns }}
+      max_budget_usd: ${{ steps.limits.outputs.max_budget_usd }}
+      timeout_seconds: ${{ steps.limits.outputs.timeout_seconds }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+      EVENT_ACTION: ${{ github.event.action }}
+      EVENT_LABEL: ${{ github.event.label.name }}
+      MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+      # The overturn history counts only the App's copy (precheck.head_check_history).
+      MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+      MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the model limits
+        id: limits
+        env:
+          MKT_CHECK_MAX_TURNS: ${{ vars.MKT_CHECK_MAX_TURNS || '40' }}
+          MKT_CHECK_MAX_BUDGET_USD: ${{ vars.MKT_CHECK_MAX_BUDGET_USD || '2.00' }}
+          MKT_CHECK_TIMEOUT_MINUTES: ${{ vars.MKT_CHECK_TIMEOUT_MINUTES || '20' }}
+        run: python3 scripts/control/limits.py check
+
+      - name: Fetch the pull request head as data
+        if: github.event.action != 'closed'
+        run: git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
+
+      # A business review may cite the Sense report of its Monday before you merged it
+      # (docs/CONTRACTS.md section 27.2). Data only: the files are read with git cat-file.
+      - name: Fetch the Sense branches a business review may cite
+        if: github.event.action != 'closed'
+        continue-on-error: true
+        run: git fetch --no-tags --quiet origin "+refs/heads/claude/sense/*:refs/remotes/origin/claude/sense/*"
+
+      - name: Fetch control memory
+        if: github.event.action != 'closed'
+        run: bash scripts/fetch_control_memory.sh
+
+      - name: Run the deterministic checks
+        id: precheck
+        run: python3 scripts/control/precheck.py --live --post --out-dir .mkt/precheck
+
+      - name: Upload the precheck result
+        if: steps.precheck.outputs.mode == 'review' || steps.precheck.outputs.mode == 'block'
+        uses: actions/upload-artifact@v4
+        with:
+          name: control-check-precheck
+          path: .mkt/precheck/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Post an error status when the precheck could not run
+        if: failure() && github.event.action != 'closed'
+        run: python3 scripts/control/github.py post-status "$HEAD_SHA" error control/check "control-check could not run; see the workflow run" "$RUN_URL"
+
+  review:
+    name: review
+    needs: precheck
+    if: needs.precheck.outputs.needs_model == 'true' && needs.precheck.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      MKT_CLAUDE_VERSION: ${{ vars.MKT_CLAUDE_VERSION || '2.1.296' }}
+      MKT_CONTROL_MODEL: ${{ vars.MKT_CONTROL_MODEL || 'sonnet' }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the bundle and the prompt values
+        uses: actions/download-artifact@v4
+        with:
+          name: control-check-precheck
+          path: .mkt/control
+
+      - name: Review with the control agents
+        uses: ./.github/actions/control-model
+        with:
+          name: control-check
+          prompt: control-check
+          vars-file: .mkt/control/vars.json
+          max-turns: ${{ needs.precheck.outputs.max_turns }}
+          max-budget-usd: ${{ needs.precheck.outputs.max_budget_usd }}
+          timeout-seconds: ${{ needs.precheck.outputs.timeout_seconds }}
+
+  post:
+    name: post
+    needs: [precheck, review]
+    if: ${{ !cancelled() && needs.precheck.outputs.needs_model == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    outputs:
+      verdict: ${{ steps.post.outputs.verdict }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The precheck's own copy of the bundle: the copy inside the model artifact could have
+      # been edited by the session.
+      - name: Download the precheck result
+        uses: actions/download-artifact@v4
+        with:
+          name: control-check-precheck
+          path: .mkt/precheck
+
+      # Missing when the review job failed before its upload; the verdict is then a no-verdict block.
+      - name: Download the verdict
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: control-control-check
+          path: .mkt/control
+
+      - name: Validate, merge and post
+        id: post
+        run: |
+          python3 scripts/control/post_check.py --precheck .mkt/precheck/precheck.json \
+            --verdict .mkt/control/control-check.json --bundle .mkt/precheck/bundle \
+            --run-json .mkt/control/run.json --out-dir .mkt/post --post
+
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: control-check-result
+          path: .mkt/post/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Post an error status when the result could not be posted
+        if: failure()
+        run: python3 scripts/control/github.py post-status "$HEAD_SHA" error control/check "control-check could not post its result; see the workflow run" "$RUN_URL"
+
+  ledger:
+    name: ledger
+    needs: [precheck, post]
+    if: ${{ !cancelled() && needs.precheck.outputs.enabled == 'true' && (needs.precheck.outputs.mode == 'overturned' || needs.precheck.outputs.mode == 'block' || needs.post.outputs.verdict == 'block' || (github.event.action == 'closed' && github.event.pull_request.merged == true)) }}
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      EVENT_ACTION: ${{ github.event.action }}
+      PR_MERGED: ${{ github.event.pull_request.merged }}
+      MODE: ${{ needs.precheck.outputs.mode }}
+      MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+      MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      # MKT_BOT_LOGIN has no default (CONTRACTS.md 16.2): stop red before anything is read or
+      # minted while it is unset, empty or not a GitHub login.
+      - name: Require the machine account login
+        env:
+          MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+        run: python3 scripts/control/switch.py require-var MKT_BOT_LOGIN
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # After a model block the freeze path needs the precheck's own bundle and precheck.json
+      # (the copy inside the model artifact could have been edited by the session).
+      - name: Download the precheck result
+        if: needs.precheck.outputs.mode == 'block' || needs.post.outputs.verdict == 'block'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: control-check-precheck
+          path: .mkt/precheck
+
+      - name: Download the posted result
+        if: needs.post.outputs.verdict == 'block'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: control-check-result
+          path: .mkt/post
+
+      # The verdict carries the proposed freezes; missing (the review failed before its upload)
+      # means no freeze.
+      - name: Download the verdict
+        if: needs.post.outputs.verdict == 'block'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: control-control-check
+          path: .mkt/control
+
+      - name: Decide the ledger lines
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/control/ledger_check.py collect --precheck .mkt/precheck/precheck.json \
+            --result .mkt/post/result.json --out .mkt/ledger/entries.json
+
+      # The token is minted for the block lines and for a model block (whose verdict may carry a
+      # freeze); a failed step before it (the login check, collect) mints nothing.
+      - name: Mint the mkt-control token
+        id: app
+        if: steps.collect.outputs.entries != '0' || needs.post.outputs.verdict == 'block'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      # The freeze path (CONTRACTS.md 23.9). No token and nothing sent: validates the verdict
+      # against the precheck and keeps the proposals that pass the freeze rules (step outputs
+      # freezes and commit).
+      - name: Decide the freezes
+        id: freeze
+        if: needs.post.outputs.verdict == 'block'
+        run: |
+          python3 scripts/control/freeze_commit.py plan --precheck .mkt/precheck/precheck.json \
+            --verdict .mkt/control/control-check.json --bundle .mkt/precheck/bundle --out .mkt/freeze/plan.json
+
+      - name: Write the ledger lines on control-state
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.collect.outputs.entries != '0' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/ledger_check.py write .mkt/ledger/entries.json
+
+      # Decides again from the same files (it trusts no file of an earlier step), checks
+      # freeze=L3 in control/trust.yaml, then writes each row in control/state.json and its
+      # freeze line. A failed write of the block lines does not hold a freeze back, and a failed
+      # freeze does not hold the block lines back.
+      - name: Commit the freezes on control-state
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.freeze.outputs.commit == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          python3 scripts/control/freeze_commit.py commit --precheck .mkt/precheck/precheck.json \
+            --verdict .mkt/control/control-check.json --bundle .mkt/precheck/bundle --out .mkt/freeze/commit.json
+
+  # The report job (docs/CONTRACTS.md section 27.3): only for a pull request that carries a business
+  # review which passed the precheck. measurement_integrity_auditor compares each number line with
+  # the file it names and the session writes .mkt/control/report.json. It never changes control/check.
+  report:
+    name: report
+    needs: precheck
+    if: needs.precheck.outputs.needs_model == 'true' && needs.precheck.outputs.enabled == 'true' && needs.precheck.outputs.report == 'true'
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      MKT_CLAUDE_VERSION: ${{ vars.MKT_CLAUDE_VERSION || '2.1.296' }}
+      MKT_CONTROL_MODEL: ${{ vars.MKT_CONTROL_MODEL || 'sonnet' }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the report bundle and the prompt values
+        uses: actions/download-artifact@v4
+        with:
+          name: control-check-precheck
+          path: .mkt/control
+
+      - name: Compare the numbers with their sources
+        uses: ./.github/actions/control-model
+        with:
+          name: report
+          prompt: report-check
+          vars-file: .mkt/control/report-vars.json
+          max-turns: ${{ needs.precheck.outputs.max_turns }}
+          max-budget-usd: ${{ needs.precheck.outputs.max_budget_usd }}
+          timeout-seconds: ${{ needs.precheck.outputs.timeout_seconds }}
+
+  # No model, mkt-control App token. Turns the report verdict into the control note of each review,
+  # control/reports/<id>.md on control-state. A missing or invalid verdict gives a note that says
+  # no number was verified, and the job ends red.
+  report-note:
+    name: report-note
+    needs: [precheck, report]
+    if: ${{ !cancelled() && needs.precheck.outputs.enabled == 'true' && needs.precheck.outputs.report == 'true' }}
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The precheck's own copy of the reviews and their number lines: the copy inside the model
+      # artifact could have been edited by the session.
+      - name: Download the precheck result
+        uses: actions/download-artifact@v4
+        with:
+          name: control-check-precheck
+          path: .mkt/precheck
+
+      # Missing when the report job failed before its upload; the note then says so.
+      - name: Download the verdict
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: control-report
+          path: .mkt/control
+
+      - name: Build the control note
+        id: build
+        continue-on-error: true
+        run: |
+          python3 scripts/control/report_note.py build --precheck .mkt/precheck/precheck.json \
+            --verdict .mkt/control/report.json --bundle .mkt/precheck/report --out-dir .mkt/report-note
+
+      - name: Mint the mkt-control token
+        id: app
+        if: steps.build.outputs.notes == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Write the control note on control-state
+        if: steps.app.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/report_note.py write .mkt/report-note/notes.json
+
+      - name: End red when the note could not be built from a valid verdict
+        if: steps.build.outcome != 'success'
+        run: exit 1
+
+  app-copy:
+    name: app-copy
+    needs: [precheck, post]
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.precheck.outputs.enabled == 'true' }}
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PRECHECK_ATTEMPT: ${{ needs.precheck.outputs.attempt }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      PRECHECK_RESULT: ${{ needs.precheck.result }}
+      PRECHECK_MODE: ${{ needs.precheck.outputs.mode }}
+      PRECHECK_STATE: ${{ needs.precheck.outputs.state }}
+      NEEDS_MODEL: ${{ needs.precheck.outputs.needs_model }}
+      POST_RESULT: ${{ needs.post.result }}
+      POST_VERDICT: ${{ needs.post.outputs.verdict }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # statuses: write only: this token cannot write control-state, which the App bypasses.
+      # With no owner or repositories input the token covers this repository only.
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+          permission-statuses: write
+
+      - name: Post the App's copy of control/check
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/check_copy.py post

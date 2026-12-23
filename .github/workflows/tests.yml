@@ -1,0 +1,48 @@
+# Unit tests for the template's scripts, hooks and checks. Not a required check.
+#
+# No paths or paths-ignore filter, on purpose. Every folder is read by some test, the agent folders
+# too: tests/integration/test_integration_consistency.py walks the full tree and parses every .json,
+# .py and .sh file (actions/<brief_id>.json included); tests/packs/test_packs_path_names.py checks the
+# name of every file that git lists; the Day 0, template, control and lane flow tests copy the full
+# tree and run the scripts on it. A filter would skip these tests on the pull requests they check.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to a pull request cancels the older run of that pull request. A push to main has a
+# group of its own run id, so no run ever cancels it or replaces it while it waits. With "require
+# branches up to date" off, the push run is the only test of the merged code.
+concurrency:
+  group: tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: unit-tests
+    runs-on: ubuntu-latest
+    # The suite takes about 14 to 15 minutes on GitHub's runners (November 2026). A limit of 15 would
+    # stop most runs before the end. 25 gives room; a run that hangs still stops.
+    timeout-minutes: 25
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure git for the test repositories
+        run: |
+          git config --global user.name "mkt-tests"
+          git config --global user.email "mkt-tests@example.com"
+          git config --global init.defaultBranch main
+
+      - name: Run the unit tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -t .

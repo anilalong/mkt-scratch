@@ -1,0 +1,62 @@
+# eng-request-guard: only you open and change eng-request issues, no model (decision Y30;
+# eng/WORKFLOWS.md; code: eng/core/control/request_guard.py).
+#
+# eng_lead reads only open eng-request issues that you opened. The machine account has Write, so it
+# could edit your issue, label its own, or take the label off before a run reads it. The guard
+# decides on the event alone (a job starts 10 to 30 seconds after the event; by then the label may
+# be gone):
+#   - opened, edited, labeled, reopened on an issue whose event labels hold eng-request: when the
+#     sender is not you, the issue is not yours, or any edit of its text is not yours (GraphQL
+#     userContentEdits), it removes the label (when it is still on) and always opens a page;
+#   - unlabeled eng-request by anyone but you: a page;
+#   - a label event on eng-request (created by anyone but you, edited, deleted): a page, because a
+#     rename or a deletion fires no issue event.
+# You read the issue's history, and you add the label again yourself when all is well.
+#
+# No concurrency group: GitHub cancels a pending run of a group when a newer one queues, so a run
+# for the machine account's change could be dropped. Each run is idempotent and reuses pages.
+#
+# Issue and label events always run this file and the script from the default branch. The job checks
+# out main and reads the event fields through env only, never the issue's text. No secret, no
+# environment: GITHUB_TOKEN removes the label, reads the edit history and opens the page. Your own
+# changes, made by you or by the app with your token, pass.
+name: eng-request-guard
+
+on:
+  issues:
+    types: [opened, edited, labeled, unlabeled, reopened]
+  label:
+    types: [created, edited, deleted]
+
+permissions: {}
+
+jobs:
+  guard:
+    name: guard
+    if: (github.event_name == 'issues' && (contains(github.event.issue.labels.*.name, 'eng-request') || github.event.label.name == 'eng-request')) || (github.event_name == 'label' && (github.event.label.name == 'eng-request' || github.event.changes.name.from == 'eng-request'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Check who changed the request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_SENDER: ${{ github.event.sender.login }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+          LABEL_OLD_NAME: ${{ github.event.changes.name.from }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+          ISSUE_LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+        run: python3 eng/core/control/request_guard.py

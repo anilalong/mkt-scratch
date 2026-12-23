@@ -1,0 +1,7 @@
+rows:
+  - scope: lane
+    target: x_posts
+    agents: ""
+    reason: lane frozen, no lane map yet
+    by: owner
+    at: 2026-10-20T08:00:00Z

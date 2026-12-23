@@ -1,0 +1,3 @@
+# Python writes these when the department scripts in eng/core run. They are never committed.
+__pycache__/
+*.pyc

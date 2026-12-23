@@ -1,0 +1,23 @@
+# Memory section owners: one "path owner" pair per line, in the design's order.
+# Paths under control/memory/ live on the control-state branch; the rest live on main.
+# Owner ids are agent ids from design/spec.json, or "human" for the owner.
+memory/00-intake.md human
+memory/01-product-facts.md head_pmm
+memory/02-positioning-canvas.md positioning_messaging_specialist
+memory/03-voice-library-icp.md customer_research_specialist
+memory/04-competitor-file.md competitive_intel_junior
+control/memory/05-approved-claims.md claims_fact_checker
+memory/06-brand-voice-kit.md brand_voice_specialist
+memory/07-metrics-dictionary.md head_analytics
+memory/08-channel-ledger.md attribution_specialist
+memory/09-experiment-log.md experimentation_specialist
+memory/10-channel-playbooks.md head_organic
+control/memory/11-compliance-rules.md compliance_policy_reviewer
+control/memory/12-budget-guardrail-state.md budget_controller
+control/memory/13-integrity-status.md measurement_integrity_auditor
+control/memory/14-scorecards-trust-golden.md agent_evaluator
+memory/15-decision-log.md cmo
+memory/16-calendar-availability.md chief_of_staff
+memory/17-tracking-plan-registry.md tracking_ops_specialist
+memory/18-revenue-ledger.md finance_lead
+memory/19-company-plan.md chief_of_staff

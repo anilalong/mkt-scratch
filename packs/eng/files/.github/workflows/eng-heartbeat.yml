@@ -1,0 +1,85 @@
+# eng-heartbeat: hourly checks, no model (plan E6; eng/WORKFLOWS.md; code:
+# eng/core/control/eng_heartbeat.py).
+#
+# (a) A missed eng-make day: on a day of the make schedule in eng/pack.json, once the scheduled time
+#     plus ENG_MAKE_GRACE_MINUTES (default 60) has passed on the ENG_TZ clock, a branch under
+#     eng/make/<date>/ or a pull request from one must exist. Else a page, within one hour.
+# (b) The daily run ceiling: more runs today than ENG_DAILY_RUN_CEILING (default 4) open a page.
+# (h) The daily owner audit, job audit, once a day (05:41 UTC) and on a manual run: one page a day
+#     that lists the ruleset bypasses (or, when GitHub refuses that list to GITHUB_TOKEN, the pushes
+#     to main) and the commits on control-state of that day. It does not wait for
+#     ENG_HEARTBEAT_ENABLED: the rulesets and control-state exist from Day 0. It needs
+#     ENG_OWNER_LOGIN; ENG_TZ sets the day (UTC while unset); ENG_CONTROL_BOT_LOGIN (from E6) leaves
+#     the control App's own writes out of the list.
+#
+# Switch: the job runs only while ENG_HEARTBEAT_ENABLED is `true`. Set it in E3, when eng-make gets
+# its schedule; before that a make day has no scheduled run. While it is off the run is skipped
+# without a runner and bills nothing. The script stops red on a value such as `TRUE`, and on an
+# unset ENG_TZ or ENG_OWNER_LOGIN.
+#
+# No secret, no environment, no App token: GITHUB_TOKEN reads branches and pull requests and opens
+# the pages. Cron times are UTC; GitHub may start a scheduled run late, and the check measures what
+# it sees.
+name: eng-heartbeat
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: eng-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check
+    if: vars.ENG_HEARTBEAT_ENABLED == 'true' && github.event.schedule != '41 5 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Check the make runs and the ceiling
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENG_HEARTBEAT_ENABLED: ${{ vars.ENG_HEARTBEAT_ENABLED }}
+          ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+          ENG_TZ: ${{ vars.ENG_TZ }}
+          ENG_MAKE_GRACE_MINUTES: ${{ vars.ENG_MAKE_GRACE_MINUTES }}
+          ENG_DAILY_RUN_CEILING: ${{ vars.ENG_DAILY_RUN_CEILING }}
+        run: python3 eng/core/control/eng_heartbeat.py check
+
+  audit:
+    name: audit
+    if: github.event.schedule == '41 5 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: List the bypasses and the control-state commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+          ENG_TZ: ${{ vars.ENG_TZ }}
+          ENG_CONTROL_BOT_LOGIN: ${{ vars.ENG_CONTROL_BOT_LOGIN }}
+        run: python3 eng/core/control/eng_heartbeat.py audit

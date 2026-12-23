@@ -1,0 +1,7 @@
+{
+  "week": "2026-w43",
+  "accuracy": [
+    {"card": "B-2026w43-01", "agent": "content_writer", "score": 100, "note": "Every number maps to C-1 on the sheet."},
+    {"card": "B-2026w43-07", "agent": "seo_strategist", "score": 40, "note": "drafts/seo.md line 4 cites a number with no source."}
+  ]
+}

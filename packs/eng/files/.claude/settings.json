@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "mcp__*"
+    ]
+  },
+  "disableClaudeAiConnectors": true,
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [
+      "git *",
+      "gh api *",
+      "eng/core/card.sh *",
+      "eng/core/lock.sh *",
+      "eng/core/open_pr.sh *",
+      "eng/core/route.sh *",
+      "./eng/core/*",
+      "bash eng/core/*"
+    ],
+    "filesystem": {
+      "denyWrite": [
+        ".claude",
+        ".git",
+        ".github",
+        ".gitmodules",
+        ".gitattributes",
+        "CLAUDE.md",
+        "eng/CLAUDE.md",
+        "eng/core",
+        "eng/pack.json",
+        "eng/policy",
+        "eng/design",
+        "eng/runbooks",
+        "eng/ledger",
+        "scripts",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml"
+      ],
+      "allowWrite": [
+        ".",
+        "/tmp",
+        "~/.local/share/pnpm",
+        "~/.local/state",
+        "~/.cache",
+        "/root/.local/share/pnpm",
+        "/root/.local/state",
+        "/root/.cache"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "registry.npmjs.org",
+        "unplugpdf.com",
+        "staging.unplugpdf.com"
+      ]
+    }
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" PreToolUse || exit 2",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" PostToolUse",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" PostToolUseFailure",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" Stop",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "ConfigChange": [
+      {
+        "matcher": "user_settings|project_settings|local_settings|skills",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hooks.sh\" ConfigChange || exit 2",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

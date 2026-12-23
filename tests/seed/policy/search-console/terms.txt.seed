@@ -1,0 +1,22 @@
+# Product-term list for the Search Console snapshot (docs/CONTRACTS.md section 21, plan decision M15).
+#
+# The daily job keeps the text of a search query only when every word of it is on this list (one
+# number of 1 to 4 digits may stand beside the words; a query of numbers only is never kept) and
+# its row has at least 10 impressions. Every other query is summed into one "(other)" row, so the
+# name of a person or any other text a stranger typed never enters the repository. The words are
+# compared without letter case.
+#
+# One word per line: letters and digits of any script, no space. A line that starts with # is a
+# comment. You approve every word by your merge. This file belongs to the product: the template
+# sync adds it once and never changes it again (docs/CONTRACTS.md section 25.1).
+#
+# The template ships no word: until you add some, the snapshot keeps no query text, only the
+# numbers. Example words for a PDF tool (remove the # to use one):
+#
+# pdf
+# merge
+# split
+# compress
+# convert
+# free
+# online

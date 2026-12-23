@@ -1,0 +1,7 @@
+rows:
+  - scope: all
+    target: ""
+    agents: ""
+    reason: drill stop all
+    by: owner
+    at: 2026-10-20T08:00:00Z

@@ -1,0 +1,95 @@
+# ship-@@SLUG@@: run the live actions of the lane @@LANE@@ that an owner-approved merge added.
+# Rendered by scripts/new_lane.sh from .github/lane-templates/ship.yml.tmpl. Do not edit by hand:
+# scripts/new_lane.sh --check fails on any difference. Rules: docs/CONTRACTS.md section 22
+# (roadmap Phase 4, "Work: the T2 lane"). Code: scripts/control/ship.py.
+#
+# Trigger: a push to main that touches actions/ (T2: your merge is the approval). A push to
+# live/@@SLUG@@ is the T1 path: the job starts only while @@T1_VARIABLE@@ is true,
+# ship.py then checks the mkt-control App's merge, its control/check and gate/t1 statuses
+# (MKT_CONTROL_BOT_LOGIN) and the agent's L2 instead of your review, and the job
+# gets the lane secrets only once you add live/@@SLUG@@ to the environment's branch rule.
+#
+# One job, no model. It checks out main (the code that runs is main's; the pushed commit is read
+# as data with git), mints the mkt-control App token and runs ship.py, which acts only on
+# actions/*.json files that the pushed commit adds: a revert push ships nothing. Secrets: the lane
+# key and the App secrets of the Actions environment @@ENVIRONMENT@@, whose deployment branch
+# rule is main. Event fields reach the script only through env.
+#
+# Switches: nothing starts until MKT_CONTROL_ENABLED and @@ENABLED_VARIABLE@@ are both true
+# (the job's if, so a shut lane bills no runner). GitHub's == ignores case: switch.py stops a case
+# variant of MKT_CONTROL_ENABLED, and ship.py refuses and pages on a case variant of the lane
+# switch.
+#
+# Concurrency: every write on the lane (ship and undo) runs in the group ship-@@SLUG@@. Nothing
+# is cancelled; queue: max keeps every pending run in order.
+name: ship-@@SLUG@@
+
+on:
+  push:
+    branches:
+      - main
+      - live/@@SLUG@@
+    paths:
+      - "actions/**"
+
+permissions: {}
+
+concurrency:
+  group: ship-@@SLUG@@
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  ship:
+    name: ship
+    if: vars.MKT_CONTROL_ENABLED == 'true' && vars.@@ENABLED_VARIABLE@@ == 'true' && (github.ref == 'refs/heads/main' || vars.@@T1_VARIABLE@@ == 'true')
+    runs-on: ubuntu-latest
+    environment: @@ENVIRONMENT@@
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Ship the added actions
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PUSH_SHA: ${{ github.event.after }}
+          PUSH_REF: ${{ github.ref }}
+          MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+          MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+          @@ENABLED_VARIABLE@@: ${{ vars.@@ENABLED_VARIABLE@@ }}
+          @@T1_VARIABLE@@: ${{ vars.@@T1_VARIABLE@@ }}
+          @@KEY_VARIABLE@@: ${{ secrets.@@KEY_VARIABLE@@ }}
+        run: python3 scripts/control/ship.py --lane @@LANE@@ --out .mkt/ship
+
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ship-result
+          path: .mkt/ship
+          include-hidden-files: true
+          if-no-files-found: ignore

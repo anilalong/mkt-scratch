@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "id": "eng",
+  "name": "Engineering department",
+  "root": "eng/",
+  "core": "eng/core",
+  "branch_prefix": "eng/",
+  "routines": [
+    {
+      "name": "plan",
+      "prompt": "Run /eng plan",
+      "schedule": "17 7 * * 1",
+      "main_role": "eng_lead",
+      "lock": true,
+      "environment": "doer"
+    },
+    {
+      "name": "make",
+      "prompt": "Run /eng make. If the routine-fire-payload block holds brief_id=<id>, work only that brief.",
+      "schedule": "17 10 * * 2-4",
+      "main_role": "eng_lead",
+      "lock": true,
+      "environment": "doer"
+    },
+    {
+      "name": "fix",
+      "prompt": "Run /eng fix for the pr= value in the routine-fire-payload block. With no valid value, end with a failed card.",
+      "schedule": "",
+      "main_role": "eng_lead",
+      "lock": false,
+      "environment": "doer"
+    },
+    {
+      "name": "verify",
+      "prompt": "Run /eng verify for the pr= values in the routine-fire-payload block. With no valid value, end with a failed card.",
+      "schedule": "",
+      "main_role": "eng_lead",
+      "lock": false,
+      "environment": "verify"
+    }
+  ],
+  "kill_roles": ["eng_lead"],
+  "logins": {"owner": "ENG_OWNER_LOGIN", "bot": "ENG_BOT_LOGIN"},
+  "labels": {
+    "all": [
+      "eng-request", "eng-plan", "T2", "T3", "api-deploy-first", "owner-ok", "eng-overturned",
+      "cross-browser", "page", "stale"
+    ],
+    "doer": ["T2", "T3", "eng-plan", "api-deploy-first"]
+  },
+  "card_ids": {"brief_prefix": "E", "reruns": false},
+  "card_keys": {
+    "deploy": ["none", "site", "api-then-site"]
+  },
+  "paths": "policy/paths.json",
+  "budget": {"calls": 600, "minutes": 120},
+  "scripts": ["card.sh", "lock.sh", "open_pr.sh", "route.sh"],
+  "pnpm": {
+    "commands": [
+      {
+        "words": ["install", "--frozen-lockfile"]
+      },
+      {
+        "words": ["typecheck"]
+      },
+      {
+        "words": ["lint"]
+      },
+      {
+        "words": ["test"]
+      },
+      {
+        "words": ["build"]
+      },
+      {
+        "words": ["size"]
+      },
+      {
+        "words": ["content-dates"]
+      },
+      {
+        "words": ["og"]
+      },
+      {
+        "words": ["lhci"]
+      },
+      {
+        "words": ["run", "licences"]
+      },
+      {
+        "words": ["e2e:live"],
+        "modes": ["verify"]
+      }
+    ],
+    "e2e": {
+      "words": ["e2e", "--project=chromium"],
+      "spec_dir": "e2e/",
+      "spec_suffix": ".spec.ts",
+      "max_specs": 10
+    }
+  },
+  "mode_variable": "ENG_MODE",
+  "control_files": [".mkt/control/eng-review.json"],
+  "install": {
+    "map": [
+      {"from": ".claude/hooks/hooks.py", "to": ".claude/hooks/hooks.py"},
+      {"from": ".claude/hooks/hooks.sh", "to": ".claude/hooks/hooks.sh"},
+      {"from": "scripts/lib/__init__.py", "to": "eng/core/lib/__init__.py"},
+      {"from": "scripts/lib/audit.py", "to": "eng/core/lib/audit.py"},
+      {"from": "scripts/lib/bash_policy.py", "to": "eng/core/lib/bash_policy.py"},
+      {"from": "scripts/lib/cards.py", "to": "eng/core/lib/cards.py"},
+      {"from": "scripts/lib/ghapi_policy.py", "to": "eng/core/lib/ghapi_policy.py"},
+      {"from": "scripts/lib/injection.py", "to": "eng/core/lib/injection.py"},
+      {"from": "scripts/lib/killswitch.py", "to": "eng/core/lib/killswitch.py"},
+      {"from": "scripts/lib/miniyaml.py", "to": "eng/core/lib/miniyaml.py"},
+      {"from": "scripts/lib/pack.py", "to": "eng/core/lib/pack.py"},
+      {"from": "scripts/lib/paths.py", "to": "eng/core/lib/paths.py"},
+      {"from": "scripts/lib/pii.py", "to": "eng/core/lib/pii.py"},
+      {"from": "scripts/lib/repo.py", "to": "eng/core/lib/repo.py"},
+      {"from": "scripts/lib/runclock.py", "to": "eng/core/lib/runclock.py"},
+      {"from": "scripts/lib/spec.py", "to": "eng/core/lib/spec.py"},
+      {"from": "scripts/card.py", "to": "eng/core/card.py"},
+      {"from": "scripts/card.sh", "to": "eng/core/card.sh"},
+      {"from": "scripts/lock.sh", "to": "eng/core/lock.sh"},
+      {"from": "scripts/open_pr.sh", "to": "eng/core/open_pr.sh"},
+      {"from": "scripts/route.py", "to": "eng/core/route.py"},
+      {"from": "scripts/route.sh", "to": "eng/core/route.sh"},
+      {"from": "scripts/checks/__init__.py", "to": "eng/core/checks/__init__.py"},
+      {"from": "scripts/checks/common.py", "to": "eng/core/checks/common.py"},
+      {"from": "scripts/control/__init__.py", "to": "eng/core/control/__init__.py"},
+      {"from": "scripts/control/gh.py", "to": "eng/core/control/gh.py"},
+      {"from": "scripts/control/github.py", "to": "eng/core/control/github.py"},
+      {"from": "scripts/control/switch.py", "to": "eng/core/control/switch.py"},
+      {"from": "scripts/control/merge_audit.py", "to": "eng/core/control/merge_audit.py"},
+      {"from": "packs/eng/", "to": "eng/"},
+      {"from": "packs/eng/files/", "to": ""},
+      {"from": "packs/eng/seed/", "to": "eng/", "class": "seeded"},
+      {"from": "packs/eng/COMPAT.md", "to": "eng/COMPAT.md", "class": "compat"},
+      {"from": "packs/eng/README.md", "to": null},
+      {"from": "packs/eng/tests/", "to": null},
+      {"from": "scripts/gen_agents.py", "to": "eng/core/gen_agents.py"},
+      {"from": "scripts/gen_agents.sh", "to": "eng/core/gen_agents.sh"},
+      {"from": "scripts/export_agents.py", "to": "eng/core/export_agents.py"},
+      {"from": "scripts/control/ladder.py", "to": "eng/core/control/ladder.py"},
+      {"from": "packs/eng/session-rules.md", "to": "eng/CLAUDE.md"},
+      {"from": "scripts/control/verdict.py", "to": "eng/core/control/verdict.py"},
+      {"from": "scripts/control/bundle.py", "to": "eng/core/control/bundle.py"},
+      {"from": "scripts/control/render_prompt.py", "to": "eng/core/control/render_prompt.py"},
+      {"from": "scripts/control/run_model.sh", "to": "eng/core/control/run_model.sh"},
+      {"from": "scripts/control/state_commit.py", "to": "eng/core/control/state_commit.py"},
+      {"from": "scripts/control/kill_apply.py", "to": "eng/core/control/kill_apply.py"}
+    ],
+    "product": [
+      "eng/plan/**", "eng/briefs/**", "eng/cards/**", "eng/memory/**", "eng/ledger/**",
+      "eng/agents-dormant/**", ".claude/agents/**", "eng/design/agent-models.json"
+    ],
+    "never": [
+      "CLAUDE.md", ".github/workflows/ci.yml", "package.json", "**/package.json", "pnpm-lock.yaml",
+      "pnpm-workspace.yaml", "apps/**", "packages/**", "e2e/**"
+    ],
+    "next_steps": [
+      "Read the diff: the sync writes only the pack's paths (.claude/hooks/, eng/, and the pack's own files) and never a product file.",
+      "Set ENG_MODE=verify in the verify cloud environment only (the pnpm e2e:live rule reads it).",
+      "On the sync branch, with ROLE unset, run bash eng/core/gen_agents.sh to write .claude/agents/ and eng/policy/scopes.yaml, then commit them in the same pull request (eng/runbooks/day0.md step C6).",
+      "Follow eng/runbooks/day0.md for the owner steps that come after the install.",
+      "Set the Actions variables ENG_OWNER_LOGIN and ENG_BOT_LOGIN before the first agent pull request; eng/WORKFLOWS.md lists every variable, secret and environment the eng workflows read."
+    ]
+  }
+}

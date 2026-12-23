@@ -1,0 +1,67 @@
+# Required status check `protected-paths`, no model.
+# A claude/ pull request touches only the paths its branch may change, and its cards and briefs are valid.
+# Rules: docs/CONTRACTS.md sections 3, 8, 11 and 14; code: scripts/checks/protected-paths.py.
+#
+# The job runs on every pull request into main and is never skipped (no if: and
+# no path filter): a skipped required check blocks the merge. When the pull request
+# has nothing to check, the script succeeds with "not applicable". A pull request
+# into any other branch gets no run at all, and the first step fails if one ever
+# does: the check code comes from the base commit, so the base must be main.
+name: protected-paths
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  protected-paths:
+    name: protected-paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require a pull request into the default branch
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$BASE_REF" ] || [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            echo "This check runs only on pull requests into ${DEFAULT_BRANCH:-main}; this one targets ${BASE_REF:-an unknown branch}."
+            exit 1
+          fi
+
+      # The check code and design/spec.json come from the base commit, so a pull
+      # request cannot change the rules it is checked against. The pull request's
+      # files are read from git objects at HEAD_SHA.
+      - name: Check out the base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+
+      - name: Fetch the pull request head
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run protected-paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if [ ! -f scripts/checks/protected-paths.py ]; then
+            echo "The base commit has no scripts/checks/protected-paths.py; the check cannot run. The owner adds it to main first."
+            exit 1
+          fi
+          python3 scripts/checks/protected-paths.py

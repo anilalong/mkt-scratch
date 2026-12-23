@@ -1,0 +1,230 @@
+# control-sweep: the daily sweep of the control plane.
+# Rules: docs/CONTRACTS.md sections 16.1, 16.3, 16.4 and 16.6; roadmap Phase 1 weeks 2 and 3.
+# Code: scripts/control/sweep_scan.py and scripts/control/sweep_apply.py; the model step is
+# .github/actions/control-model with the prompt .github/control/prompts/sweep.md.
+#
+# Jobs (the model job is review):
+#   scan    no model, GITHUB_TOKEN read. Stale T2 pull requests (72 h, friday-batch exempt),
+#           owner SLA misses (24 h), injection hits in inputs/untrusted/ and memory/ (24 h),
+#           the Friday T0 sample, pull requests labelled integrity, and on the first sweep of
+#           each month from week 7 the scope audit of the tool access registry
+#           (scripts/control/scope_audit.py). Uploads sweep-scan.
+#   review  model, only when the scan found injection hits, a T0 sample, integrity pull
+#           requests, or scope audit findings with an open claude/ pull request that changes a
+#           file the audit reads. compliance_policy_reviewer, agent_evaluator and
+#           measurement_integrity_auditor write .mkt/control/sweep.json.
+#   apply   no model. Validates the verdict, then: freezes in control/state.json, demotions in
+#           control/trust.yaml, ledger lines, and the scope audit's page issue and scope-audit
+#           lines (mkt-control App token, minted in this job only); stale labels, closes and
+#           comments (GITHUB_TOKEN).
+#
+# Secrets: review (ANTHROPIC_API_KEY) and apply (the App secrets) read them from the Actions
+# environment `control` (deployment branches: main only; schedule and workflow_dispatch from
+# main run with GITHUB_REF = main). scan references no secret.
+# Switch: while MKT_CONTROL_ENABLED is not `true`, every job is skipped without a runner (scan's
+# `if`; review and apply need scan): the run shows as skipped in the Actions tab and bills
+# nothing. scan's first step (scripts/control/switch.py require --owner) still stops a value
+# GitHub's case-blind `==` lets through, such as `TRUE`, and a run with MKT_OWNER_LOGIN unset.
+# Machine account: MKT_BOT_LOGIN has no default (CONTRACTS.md 16.2). scan's next step
+# (switch.py require-var MKT_BOT_LOGIN) stops the run red while it is unset, empty or not a
+# GitHub login, before the scan reads anything.
+# Analytics vendor: scan passes the repository variable ANALYTICS_VENDOR (posthog or cloudflare,
+# CONTRACTS.md 16.2) to the scope audit, which names the host scripts/analytics.sh reaches;
+# unset, it names both hosts.
+# Model limits: scan resolves MKT_SWEEP_MAX_TURNS, MKT_SWEEP_MAX_BUDGET_USD and
+# MKT_SWEEP_TIMEOUT_MINUTES with scripts/control/limits.py (defaults 40, 3.00, 30).
+#
+# Times are UTC; GitHub may start a scheduled run late.
+name: control-sweep
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+    inputs:
+      t0_sample:
+        description: Draw the T0 spot-check sample even if today is not Friday.
+        type: boolean
+        default: false
+      scope_audit:
+        description: Run the monthly scope audit even before week 7 or if it already ran this month.
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: control-sweep
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: scan
+    # Skipped without a runner while the switch is off, so the template repository and a product
+    # before week 2 get a skipped run, not a failure without control-state and the App secrets.
+    # runbooks/phase1.md week 2 turns it on. The later jobs need this one and are skipped with it.
+    if: vars.MKT_CONTROL_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      needs_model: ${{ steps.scan.outputs.needs_model }}
+      max_turns: ${{ steps.limits.outputs.max_turns }}
+      max_budget_usd: ${{ steps.limits.outputs.max_budget_usd }}
+      timeout_seconds: ${{ steps.limits.outputs.timeout_seconds }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+          MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+        run: python3 scripts/control/switch.py require --owner
+
+      - name: Require the machine account login
+        env:
+          MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+        run: python3 scripts/control/switch.py require-var MKT_BOT_LOGIN
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the model limits
+        id: limits
+        env:
+          MKT_SWEEP_MAX_TURNS: ${{ vars.MKT_SWEEP_MAX_TURNS || '40' }}
+          MKT_SWEEP_MAX_BUDGET_USD: ${{ vars.MKT_SWEEP_MAX_BUDGET_USD || '3.00' }}
+          MKT_SWEEP_TIMEOUT_MINUTES: ${{ vars.MKT_SWEEP_TIMEOUT_MINUTES || '30' }}
+        run: python3 scripts/control/limits.py sweep
+
+      - name: Scan
+        id: scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MKT_TZ: ${{ vars.MKT_TZ }}
+          MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+          MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+          FORCE_T0_SAMPLE: ${{ inputs.t0_sample }}
+          FORCE_SCOPE_AUDIT: ${{ inputs.scope_audit }}
+          ANALYTICS_VENDOR: ${{ vars.ANALYTICS_VENDOR }}
+        run: python3 scripts/control/sweep_scan.py --out .mkt/sweep
+
+      - name: Upload the scan
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweep-scan
+          path: .mkt/sweep/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  review:
+    name: review
+    needs: scan
+    if: needs.scan.outputs.needs_model == 'true'
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      MKT_CLAUDE_VERSION: ${{ vars.MKT_CLAUDE_VERSION || '2.1.296' }}
+      MKT_CONTROL_MODEL: ${{ vars.MKT_CONTROL_MODEL || 'sonnet' }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the scan
+        uses: actions/download-artifact@v4
+        with:
+          name: sweep-scan
+          path: .mkt/sweep
+
+      - name: Sweep review by the controls
+        uses: ./.github/actions/control-model
+        with:
+          name: sweep
+          prompt: sweep
+          vars-file: .mkt/sweep/vars.json
+          max-turns: ${{ needs.scan.outputs.max_turns }}
+          max-budget-usd: ${{ needs.scan.outputs.max_budget_usd }}
+          timeout-seconds: ${{ needs.scan.outputs.timeout_seconds }}
+
+  apply:
+    name: apply
+    needs: [scan, review]
+    if: ${{ !cancelled() && needs.scan.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The scan job's own artifact, never the copy the model job could have touched.
+      - name: Download the scan
+        uses: actions/download-artifact@v4
+        with:
+          name: sweep-scan
+          path: .mkt/sweep
+
+      # Missing when the review job failed before its upload; the verdict then counts as
+      # missing and nothing from the model is applied.
+      - name: Download the verdict
+        if: needs.review.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: control-sweep
+          path: .mkt/control
+
+      - name: Mint the mkt-control token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Freezes, demotions, ledger lines and the scope audit page
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+        run: python3 scripts/control/sweep_apply.py state --scan .mkt/sweep/scan.json --verdict .mkt/control/sweep.json
+
+      - name: Stale pull requests and comments
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/control/sweep_apply.py prs --scan .mkt/sweep/scan.json --verdict .mkt/control/sweep.json

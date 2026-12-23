@@ -1,0 +1,13 @@
+# eng/memory/enable-list.yaml: which engineering agents have a file in .claude/agents/.
+# Data, not a memory section. Owner-only (eng/policy/paths.json). The install adds it once.
+# All five are awake from the install: the doers run in every routine, and the eng-review
+# workflow (milestone E2) starts code_reviewer by its agent file.
+# To put an agent to sleep: remove it here, then run eng/core/gen_agents.sh in an owner
+# pull request and move its file to eng/agents-dormant/ in the same pull request.
+awake:
+  - eng_lead
+  - frontend_engineer
+  - tracking_engineer
+  - qa_engineer
+  - code_reviewer
+paused: []

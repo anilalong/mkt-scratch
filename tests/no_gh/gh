@@ -1,0 +1,5 @@
+#!/bin/sh
+# Every test run starts with this gh (tests/__init__.py): a test reaches GitHub only through its own
+# fake (tests/control_lib/fakes.py FakeGh), never the real gh of the machine running the tests.
+echo "tests/no_gh/gh: a test reached gh without a fake; the tests never call the real GitHub" >&2
+exit 97

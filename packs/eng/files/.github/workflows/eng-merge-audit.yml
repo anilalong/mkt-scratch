@@ -1,0 +1,56 @@
+# eng-merge-audit: the tripwire for a merge the owner rule forbids, no model (plan 6.4 item 5, 6.6;
+# eng/WORKFLOWS.md). Code: eng/core/control/merge_audit.py, the template's audit, with the eng
+# pack's ENG_BOT_LOGIN, ENG_OWNER_LOGIN and eng/ branches.
+#
+# The owner rule: agents propose; only you approve and merge. When a pull request into main closes
+# merged, the audit opens one page per finding: an agent pull request (or one with a machine-account
+# commit) merged without your approval on the merged head commit; a merge by anyone but you (the
+# machine account included); a review by the machine account; an owner-only path of
+# eng/policy/paths.json in a pull request that is not wholly yours (an incident), or a sensitive one
+# in yours (the other owner-only paths of yours go to one digest issue a day); and a required check
+# (ci, privacy-guard, eng-paths, eng/review; from the rules, or this list on GitHub Free) that was
+# not green on the merged head at the merge.
+#
+# pull_request_target runs this file and the scripts from main; nothing from the pull request is
+# checked out or run. The only event field is the pull request number, through env. No secret, no
+# environment, no App token: GITHUB_TOKEN reads the pull request and opens the pages. While
+# ENG_BOT_LOGIN is unset, a page says the audit cannot run and the run is red. While
+# ENG_OWNER_LOGIN is unset, "you" is the repository's owner (airalong, an organization, which
+# merges nothing), so every merge pages: set it before the install pull request merges.
+#
+# No concurrency group: a pending run that a later merge cancelled would be a merge nobody audited.
+name: eng-merge-audit
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  audit:
+    name: audit
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      checks: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      ENG_BOT_LOGIN: ${{ vars.ENG_BOT_LOGIN }}
+      ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Audit the approval, the merger, the reviews and the owner-only paths
+        run: python3 eng/core/control/merge_audit.py --pr "$PR_NUMBER"

@@ -1,0 +1,231 @@
+# privacy-guard: a required check, no model (plan 6.6, step C3; eng/WORKFLOWS.md; docs/CONTRACTS.md 26.9).
+# The site's rule 1: file bytes, page images, extracted text and file names never go over the
+# network. The guard (scripts/privacy-guard.mjs, Node built-ins only) fails on a network call site
+# that is not on its allowlist (eng/policy/privacy-allowlist.json), on build-time access to the
+# machine, on an outside host, on a page without the CSP meta tag, and on an event table change
+# without your owner-ok on this head commit. eng/policy/README.md explains the allowlist.
+#
+# It runs on every pull request into main and on every push to main. A red run on main opens a page
+# (job page; eng/core/control/eng_alarm.py red-main).
+#
+# Two jobs check, so no job holds the guard and the agent's code together:
+#   build          checks out the commit under check (the pull request head, or the pushed commit),
+#                  installs, runs `pnpm build` and uploads the built site. This is the only job that
+#                  runs the agent's code, with a read-only token, no secret and no stored credentials.
+#   privacy-guard  the required check. It checks out the rules commit (the pull request base, or the
+#                  pushed commit) and runs the guard of that commit. It installs nothing.
+#                    source  reads the commit under check from git objects (HEAD_SHA), never runs it.
+#                            With BASE_SHA (pull requests only) an event table change needs
+#                            OWNER_OK_SHA, which eng/core/checks/owner_ok.py --live sets to the head
+#                            when your owner-ok covers it.
+#                    dist    reads the built site that the build job uploaded.
+#                  The guard reads its allowlist next to itself, in the rules commit, so a pull request
+#                  cannot weaken it. The job runs even when build failed (if: always()), and then
+#                  fails: GitHub counts a skipped required check as passed.
+#   page           on a push to main only, when privacy-guard did not succeed.
+#
+# owner-ok counts only while the pull request holds the label now (read from the API, not from the
+# event) and either eng/owner-ok is a success on this head, or this run is your own labeled event in
+# its first attempt or in a re-run that you started (GITHUB_RUN_ATTEMPT and GITHUB_TRIGGERING_ACTOR,
+# set by GitHub in every job). A re-run keeps the first run's event, so a re-run that anyone else
+# starts never replays your label (eng/core/checks/owner_ok.py).
+#
+# On a labeled owner-ok event, eng-owner-ok records eng/owner-ok at the same time. The guard job
+# first waits up to 2 minutes for that record (owner_label.py wait), so it does not race it.
+#
+# A pull_request workflow runs the pull request's own copy of this file (GitHub docs). Only the
+# push ruleset owner-paths and the hooks keep agents out of .github/ (plan 6.6).
+#
+# No secret is read. Every event field reaches a script through env, never inside a run line.
+# Not verified: no run on GitHub yet (Actions on airalong is blocked, plan Y2).
+name: privacy-guard
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions: {}
+
+# A new event on a pull request cancels its run in progress. Each push to main runs to the end.
+concurrency:
+  group: privacy-guard-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: privacy-guard-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit under check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install the dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the site
+        run: pnpm build
+
+      - name: Upload the built site
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: privacy-guard-dist
+          path: |
+            apps/web/dist/
+            apps/web/pay/dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  privacy-guard:
+    name: privacy-guard
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: read
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      EVENT_ACTION: ${{ github.event.action }}
+      EVENT_LABEL: ${{ github.event.label.name }}
+      EVENT_SENDER: ${{ github.event.sender.login }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      # Empty on a push to main: the event table rule compares a pull request with its base only.
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      HEAD_REF: ${{ github.head_ref || github.ref_name }}
+      PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+      ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+      ENG_BOT_LOGIN: ${{ vars.ENG_BOT_LOGIN }}
+    steps:
+      - name: Require a pull request into main or a push to main
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$BASE_REF" ] || [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+              echo "This check runs only on pull requests into ${DEFAULT_BRANCH:-main}."
+              exit 1
+            fi
+          elif [ "$RUN_REF" != "refs/heads/${DEFAULT_BRANCH:-main}" ]; then
+            echo "This check runs only on pushes to ${DEFAULT_BRANCH:-main}."
+            exit 1
+          fi
+
+      # The guard and its allowlist come from the rules commit. fetch-depth 0 also fetches the
+      # pull request's branch, so the commit under check is in the clone as git objects.
+      - name: Check out the rules commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Require the commit under check
+        run: |
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            echo "The commit under check is not in this clone (a fork, or a force push since the event). The check cannot run."
+            exit 1
+          fi
+
+      - name: Wait for the owner-ok record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f eng/core/control/owner_label.py ]; then
+            python3 eng/core/control/owner_label.py wait
+          else
+            echo "The rules commit has no eng/core yet; nothing to wait for."
+          fi
+
+      - name: Read your owner-ok for this head
+        id: ok
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f eng/core/checks/owner_ok.py ]; then
+            echo "The rules commit has no eng/core/checks/owner_ok.py; the check cannot run. The owner adds it to main first."
+            exit 1
+          fi
+          python3 eng/core/checks/owner_ok.py --live
+
+      - name: Scan the source
+        env:
+          OWNER_OK_SHA: ${{ steps.ok.outputs.OWNER_OK_SHA }}
+        run: |
+          if [ ! -f scripts/privacy-guard.mjs ] || [ ! -f eng/policy/privacy-allowlist.json ]; then
+            echo "The rules commit has no scripts/privacy-guard.mjs or no allowlist; the check cannot run. The owner adds them to main first."
+            exit 1
+          fi
+          node scripts/privacy-guard.mjs source
+
+      - name: Require the build
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          if [ "$BUILD_RESULT" != "success" ]; then
+            echo "The build job ended with '${BUILD_RESULT}'; the built site cannot be checked, so the check fails."
+            exit 1
+          fi
+
+      # The artifact holds dist/ and pay/dist/ (their common folder is apps/web), so it goes back
+      # under apps/web.
+      - name: Download the built site
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: privacy-guard-dist
+          path: .privacy-guard/dist/apps/web
+
+      - name: Scan the built site
+        run: node scripts/privacy-guard.mjs dist --root .privacy-guard/dist
+
+  page:
+    name: page
+    needs: privacy-guard
+    if: always() && github.event_name == 'push' && needs.privacy-guard.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Open the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_SHA: ${{ github.sha }}
+          CHECK_RESULT: ${{ needs.privacy-guard.result }}
+          ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+        run: python3 eng/core/control/eng_alarm.py red-main --check privacy-guard

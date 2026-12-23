@@ -1,0 +1,293 @@
+# gate-t1: the T1 gate on pull requests into live/<slug> (roadmap Phase 4, "Work: T1";
+# docs/CONTRACTS.md section 23). Code: scripts/control/gate_t1.py and
+# scripts/control/t1_merge.py; the prompt is .github/control/prompts/gate-t1.md.
+#
+# A T1 pull request comes from a claude/ branch, targets live/<slug> and adds one
+# actions/<id>.json with its card at tier T1. It merges only when control/check and gate/t1 are
+# both success on its head, and only mkt-control merges it (the live/* rulesets,
+# runbooks/promotion-demotion-retirement.md). Nothing here calls a vendor: ship-<slug> ships
+# the merged action on the push to live/<slug>.
+#
+# Triggers. pull_request_target on live/** (a new or updated T1 pull request); workflow_run of
+# control-check (control/check posts with GITHUB_TOKEN, which starts no workflow, so this is how
+# the gate hears that control/check finished); workflow_dispatch with a pull request number
+# (reviews it again, even after a review below 8). Without a number the check job scans every
+# open pull request into live/** and reviews at most one per run.
+#
+# Jobs (the model job is review):
+#   check   no model, the mkt-control App token. Decides (gate_t1.py check): the lane switches,
+#           control/check success posted by the App, control-state (72-hour pause, kill and
+#           freeze rows, the agent at L2 on the lane), the pull request's shape, the reviewer,
+#           the gate ledger (the action's newest review). Posts gate/t1 pending or failure, and
+#           builds the review bundle.
+#   review  model, read-only. The pod head's agent file (claude -p --agent <head>) under
+#           ROLE=doer with Read, Grep and Glob only; its final message is the verdict, which
+#           the runner writes to .mkt/gate-t1/out/gate-t1.json. No write tool, no Bash.
+#   post    no model, the App token. Validates the verdict (fail closed), writes one gate-t1
+#           line in control/ledger/controls.md, posts gate/t1 success at a score of 8 or more,
+#           else failure, and upserts the <!-- gate-t1 --> comment.
+#   merge   no model, the App token. t1_merge.py re-checks every rule against the REST API
+#           and merges at the gated head only; any doubt refuses.
+#
+# Why the App token posts every gate/t1 status: any workflow's GITHUB_TOKEN posts as
+# github-actions[bot], including a workflow file a writer pushes on a claude/ branch, so T1
+# trusts only statuses created by the App (MKT_CONTROL_BOT_LOGIN), whose token only a job on
+# main in the environment `control` can mint. control-check's app-copy job posts control/check
+# on every pull request into main and live/** with the same token.
+#
+# Secrets: review (ANTHROPIC_API_KEY) and check, post and merge (the App secrets) read them from
+# the Actions environment `control` (deployment branches: main only). pull_request_target and
+# workflow_run run with GITHUB_REF = main; a dispatch from another branch gets no secret and
+# stops in check's first step.
+# Switches: MKT_CONTROL_ENABLED (exactly `true`; check's `if` skips the runner while it is off
+# and its first run step decides exactly), then per lane MKT_LANE_<SLUG>_ENABLED and
+# MKT_LANE_<SLUG>_T1, read by the scripts from LANE_VARS (toJSON(vars)): both off by default,
+# so nothing is reviewed or merged until you open the lane and switch T1 on.
+#
+# Event fields a pull request author controls never reach a run line: the scripts read the
+# pull request through the REST API from its number.
+name: gate-t1
+
+on:
+  pull_request_target:
+    branches: ["live/**"]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: [control-check]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "pull request number into live/<slug> to review again; empty scans every open one"
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+# One gate run at a time, every pending run kept in order: a review and a merge never race
+# another run on the same pull request, and a third event cannot cancel a waiting one.
+concurrency:
+  group: gate-t1
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  check:
+    name: check
+    if: vars.MKT_CONTROL_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+      pr: ${{ steps.check.outputs.pr }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+      reviewer: ${{ steps.check.outputs.reviewer }}
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      DISPATCH_PR: ${{ inputs.pr }}
+      MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require
+
+      - name: Require the workflow from main
+        env:
+          RUN_REF: ${{ github.ref }}
+        run: |
+          if [ "$RUN_REF" != "refs/heads/main" ]; then
+            echo "Run gate-t1 from main (Use workflow from: main); this run uses ${RUN_REF}."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Decide
+        id: check
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+          LANE_VARS: ${{ toJSON(vars) }}
+        run: python3 scripts/control/gate_t1.py check --post --out-dir .mkt/gate-t1/check
+
+      - name: Upload the check and the bundle
+        if: steps.check.outputs.mode == 'review'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-t1-check
+          path: .mkt/gate-t1/check/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  review:
+    name: review
+    needs: check
+    if: needs.check.outputs.mode == 'review'
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      MKT_CLAUDE_VERSION: ${{ vars.MKT_CLAUDE_VERSION || '2.1.296' }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the check and the bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: gate-t1-check
+          path: .mkt/gate-t1/check
+
+      - name: Fetch control memory
+        run: bash scripts/fetch_control_memory.sh
+
+      - name: Review by the pod head
+        run: python3 scripts/control/gate_t1.py model --check-dir .mkt/gate-t1/check --out-dir .mkt/gate-t1/out
+
+      - name: Upload the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-t1-verdict
+          path: .mkt/gate-t1/out/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+  post:
+    name: post
+    needs: [check, review]
+    if: ${{ !cancelled() && needs.check.outputs.mode == 'review' }}
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      passed: ${{ steps.post.outputs.passed }}
+    env:
+      HEAD_SHA: ${{ needs.check.outputs.head_sha }}
+      MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The check job's own copy of the bundle: the model job could have changed its copy.
+      - name: Download the check and the bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: gate-t1-check
+          path: .mkt/gate-t1/check
+
+      # Missing when the review job failed before its upload: the verdict is then missing and
+      # gate/t1 fails closed.
+      - name: Download the verdict
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: gate-t1-verdict
+          path: .mkt/gate-t1/out
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Validate, record and post gate/t1
+        id: post
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          python3 scripts/control/gate_t1.py post --post --check-dir .mkt/gate-t1/check \
+            --verdict .mkt/gate-t1/out/gate-t1.json --out-dir .mkt/gate-t1/post
+
+      - name: Post an error status when the result could not be posted
+        if: ${{ failure() && steps.app.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/github.py post-status "$HEAD_SHA" error gate/t1 "gate-t1 could not post its result; see the workflow run" "$RUN_URL"
+
+  merge:
+    name: merge
+    needs: [check, post]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.post.outputs.passed == 'true' || needs.check.outputs.mode == 'merge') }}
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Merge when control/check and gate/t1 are both success
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ needs.check.outputs.pr }}
+          HEAD_SHA: ${{ needs.check.outputs.head_sha }}
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+          MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+          LANE_VARS: ${{ toJSON(vars) }}
+        run: python3 scripts/control/t1_merge.py run --pr "$PR_NUMBER" --head-sha "$HEAD_SHA"

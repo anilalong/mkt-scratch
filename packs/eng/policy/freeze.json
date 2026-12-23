@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "notes": "Frozen i18n keys and paths (build plan 6.6; engineering draft 6.3 item 6). An agent pull request that changes a frozen key or path before its date fails eng-paths. Example: after the hero release, freeze the home page title keys and packages/tool-specs/src/slugs.ts for 60 days (business plan A5). A key that ends in * is a prefix. eng/policy/README.md explains the fields.",
+  "entries": []
+}

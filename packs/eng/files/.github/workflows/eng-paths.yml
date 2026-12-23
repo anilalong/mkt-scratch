@@ -1,0 +1,147 @@
+# eng-paths: a required check, no model (plan 6.6, step C4; eng/WORKFLOWS.md; docs/CONTRACTS.md 26.9).
+# An engineering agent's pull request changes only the paths its class lets it change
+# (eng/policy/paths.json): owner paths always fail, gated paths need your owner-ok on this head
+# commit, and the check also fails on an owner i18n key change, a lower budget, a removed or
+# skipped test, a symbolic link and an early frozen-key change. The rules:
+# eng/core/checks/eng-paths.py, eng/policy/eng-paths.json, eng/policy/freeze.json.
+#
+# It runs on every pull request into main and on every push to main, like privacy-guard. A red run
+# on main opens a page (job page; eng/core/control/eng_alarm.py red-main).
+#   pull request   eng-paths.py --live: the changed files of the pull request. A pull request that is
+#                  wholly yours (you opened it, its branch is outside eng/, every commit is yours and
+#                  none is the machine account's) passes as "not applicable (owner PR)".
+#   push to main   eng-paths.py --tree: the policy files are valid; the classes of the tree are
+#                  counted.
+#
+# The check code and the path classes come from the rules commit (the pull request base, or the
+# pushed commit), so a pull request cannot change the rules it is checked against. The pull
+# request head is fetched as git objects and read with git; nothing from it runs.
+#
+# The script reads, through env (data, never code): BASE_SHA, HEAD_SHA, HEAD_REF, PR_LABELS,
+# PR_NUMBER, EVENT_ACTION, EVENT_LABEL, EVENT_SENDER, ENG_OWNER_LOGIN, ENG_BOT_LOGIN, and GH_TOKEN
+# with read rights for the pull request, its commits and the head's statuses.
+#
+# owner-ok counts only while the pull request holds the label now (read from the API, not from the
+# event) and either eng/owner-ok is a success on this head, or this run is your own labeled event in
+# its first attempt or in a re-run that you started (GITHUB_RUN_ATTEMPT and GITHUB_TRIGGERING_ACTOR,
+# set by GitHub in every job). A re-run keeps the first run's event, so a re-run that anyone else
+# starts never replays your label (eng/core/checks/owner_ok.py).
+#
+# On a labeled owner-ok event, eng-owner-ok records eng/owner-ok at the same time. The job first
+# waits up to 2 minutes for that record (owner_label.py wait).
+#
+# The job is never skipped (no if:): a skipped required check counts as passed.
+# Not verified: no run on GitHub yet (Actions on airalong is blocked, plan Y2).
+name: eng-paths
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: eng-paths-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  eng-paths:
+    name: eng-paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: read
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      EVENT_ACTION: ${{ github.event.action }}
+      EVENT_LABEL: ${{ github.event.label.name }}
+      EVENT_SENDER: ${{ github.event.sender.login }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      HEAD_REF: ${{ github.head_ref || github.ref_name }}
+      PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+      ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+      ENG_BOT_LOGIN: ${{ vars.ENG_BOT_LOGIN }}
+    steps:
+      - name: Require a pull request into main or a push to main
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$BASE_REF" ] || [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+              echo "This check runs only on pull requests into ${DEFAULT_BRANCH:-main}."
+              exit 1
+            fi
+          elif [ "$RUN_REF" != "refs/heads/${DEFAULT_BRANCH:-main}" ]; then
+            echo "This check runs only on pushes to ${DEFAULT_BRANCH:-main}."
+            exit 1
+          fi
+
+      - name: Check out the rules commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Fetch the pull request head as data
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
+          fi
+
+      - name: Wait for the owner-ok record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f eng/core/control/owner_label.py ]; then
+            python3 eng/core/control/owner_label.py wait
+          else
+            echo "The rules commit has no eng/core yet; nothing to wait for."
+          fi
+
+      - name: Run eng-paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f eng/core/checks/eng-paths.py ]; then
+            echo "The rules commit has no eng/core/checks/eng-paths.py; the check cannot run. The owner adds it to main first."
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "push" ]; then
+            python3 eng/core/checks/eng-paths.py --tree
+          else
+            python3 eng/core/checks/eng-paths.py --live
+          fi
+
+  page:
+    name: page
+    needs: eng-paths
+    if: always() && github.event_name == 'push' && needs.eng-paths.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Open the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_SHA: ${{ github.sha }}
+          CHECK_RESULT: ${{ needs.eng-paths.result }}
+          ENG_OWNER_LOGIN: ${{ vars.ENG_OWNER_LOGIN }}
+        run: python3 eng/core/control/eng_alarm.py red-main --check eng-paths

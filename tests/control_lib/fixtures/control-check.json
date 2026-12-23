@@ -1,0 +1,17 @@
+{
+  "pr": 12,
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "verdict": "pass",
+  "recomputed_tier": "T2",
+  "instruction_found": false,
+  "controls": [
+    {"control": "claims_fact_checker", "verdict": "pass", "findings": []},
+    {"control": "compliance_policy_reviewer", "verdict": "pass",
+     "findings": [{"rule": "disclosure-wording", "severity": "warn", "file": "drafts/hero.md", "line": 3,
+                   "note": "The affiliate disclosure sits below the fold; move it up."}]}
+  ],
+  "findings": [
+    {"control": "compliance_policy_reviewer", "rule": "disclosure-wording", "severity": "warn",
+     "file": "drafts/hero.md", "line": 3, "note": "The affiliate disclosure sits below the fold; move it up."}
+  ]
+}

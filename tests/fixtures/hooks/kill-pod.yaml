@@ -1,0 +1,7 @@
+rows:
+  - scope: pod
+    target: organic
+    agents: ""
+    reason: organic pod paused
+    by: owner
+    at: 2026-10-20T08:00:00Z

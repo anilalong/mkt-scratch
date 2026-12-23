@@ -1,0 +1,3 @@
+rows:
+  - scope: everything
+    target: content_writer

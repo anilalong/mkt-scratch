@@ -1,0 +1,109 @@
+# Search Console snapshot, no model (docs/CONTRACTS.md section 21; runbook: runbooks/search-console.md).
+# Once a day, job fetch reads fixed Search Console reports of the property in GSC_SITE_URL and
+# keeps only the named fields. A query text stays only when every word is on
+# policy/search-console/terms.txt and its row has at least 10 impressions (plan decision M15);
+# every other query is summed into one "(other)" row. Job commit checks the snapshot again and
+# commits it, with a .flag on an instruction-like hit, to the branch data with the mkt-control
+# App token (scripts/control/data_pull_google.py). Sessions read a snapshot only through
+# scripts/read_snapshot.sh, which copies it into inputs/untrusted/.
+#
+# Two jobs, so no job holds both tokens (plan decision M16). fetch runs in the Actions
+# environment data-google (deployment branches: main only) with id-token: write and no secret:
+# it gets a short Google token through Workload Identity Federation, and the provider's
+# condition names this repository, refs/heads/main, this workflow on main, the environment
+# data-google and the events schedule and workflow_dispatch. commit runs in the environment
+# control with the App token and no Google token. Only fetch names data-google.
+#
+# Off by default: every job is skipped (no runner) until the repository variable
+# MKT_DATA_GOOGLE_ENABLED is exactly `true`; the first run step decides exactly. Values reach
+# the scripts only through env, never inside a run line. Every action is pinned to a full
+# commit SHA, the pins of packs/eng/WORKFLOWS.md.
+name: data-pull-google
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: data-pull-google
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    name: fetch
+    if: vars.MKT_DATA_GOOGLE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: data-google
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the switch and main
+        env:
+          MKT_DATA_GOOGLE_ENABLED: ${{ vars.MKT_DATA_GOOGLE_ENABLED }}
+          RUN_REF: ${{ github.ref }}
+        run: python3 scripts/control/data_pull_google.py require
+
+      - name: Read Search Console
+        env:
+          GOOGLE_WIF_PROVIDER: ${{ vars.GOOGLE_WIF_PROVIDER }}
+          GOOGLE_SERVICE_ACCOUNT: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
+          GSC_SITE_URL: ${{ vars.GSC_SITE_URL }}
+        run: python3 scripts/control/data_pull_google.py fetch --out .mkt/data-pull/gsc
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: data-pull-gsc
+          path: .mkt/data-pull/gsc
+          include-hidden-files: "true"
+          if-no-files-found: error
+          retention-days: "1"
+
+  commit:
+    name: commit
+    needs: fetch
+    runs-on: ubuntu-latest
+    environment: control
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Download the snapshot
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: data-pull-gsc
+          path: .mkt/data-pull/gsc
+
+      - name: Check the snapshot
+        run: python3 scripts/control/data_pull_google.py check --dir .mkt/data-pull/gsc
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit to the data branch
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/control/data_pull_google.py commit --dir .mkt/data-pull/gsc

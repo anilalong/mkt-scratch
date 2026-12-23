@@ -1,0 +1,77 @@
+# merge-audit: the tripwire for a merge the owner rule forbids.
+# Rules: docs/CONTRACTS.md sections 11, 16.1 and 16.2; COMPAT.md rows D70 and D71. Code:
+# scripts/control/merge_audit.py.
+#
+# The owner rule: agents propose; only you approve and merge. A machine-account pull request
+# merges only after your submitted approving review, you never tick the bypass box on one, and
+# the machine account never reviews or merges anything. GitHub's merge box offers the bypass on
+# a machine-account pull request (row D70: one was merged that way with no review at all), and on
+# a pull request you author you are the only code owner, so GitHub counts the machine account's
+# approval as the required review (row D71: one was approved and merged by the machine account).
+# The ruleset cannot hold either back, so this workflow tells you after the fact.
+#
+# Runs when a pull request into main closes merged. pull_request_target runs this file and the
+# script from main; nothing from the pull request is checked out or run. The only event field
+# the job reads is the pull request number, through env; the script reads the author, merger,
+# merge time, merge commit, base and head SHA, then the commits, reviews and files it needs (and,
+# for a wake or pause rename, the merge base and the old file's blob id), through the REST API
+# (contents: read). One issue labelled page, assigned to you, per pull request and rule:
+# 1. a machine-account pull request (author MKT_BOT_LOGIN, a head branch under claude/, or a
+#    commit by the machine account, yours included) with no approval of yours, submitted before
+#    the merge on the merged head commit;
+# 2. any pull request merged by anyone but you: by MKT_BOT_LOGIN, or by any other login (the
+#    control App's T1 merges go into live/<slug>, never into main);
+# 3. any pull request with a review by MKT_BOT_LOGIN that approves or requests changes, yours
+#    included, whoever merged it;
+# 4. owner-only paths: in a pull request that is not wholly yours (an incident); in yours, the
+#    sensitive ones only (so a merge made with your sign-in by someone else is seen; close the page
+#    when the change was yours), and the rest in one digest issue a day (no label, no @mention).
+#    Left out: an exact wake or pause rename (the old file's blob at the merge base) on claude/plan/
+#    or claude/intake/, and the weekly scorecard file from control/scorecard/<date> by the control
+#    App (MKT_CONTROL_BOT_LOGIN);
+# 5. a required check that was not green on the merged head at the merge, or that could not be
+#    read (checks: read and statuses: read).
+#
+# Not gated by MKT_CONTROL_ENABLED: it works from Day 0. One job, no model, no secret, no
+# environment, no App token: GITHUB_TOKEN reads the pull request and opens the pages. No
+# require-var step either: while MKT_BOT_LOGIN is unset or not a GitHub login the script opens
+# one page saying the audit cannot run and ends the run red, so a forgotten variable is seen.
+#
+# No concurrency group: a pending run that a later merge cancelled would be a merge nobody
+# audited.
+name: merge-audit
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  audit:
+    name: audit
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      checks: read
+      statuses: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Audit the merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MKT_BOT_LOGIN: ${{ vars.MKT_BOT_LOGIN }}
+          MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+          MKT_CONTROL_BOT_LOGIN: ${{ vars.MKT_CONTROL_BOT_LOGIN }}
+        run: python3 scripts/control/merge_audit.py --pr "$PR_NUMBER"

@@ -1,0 +1,96 @@
+# undo-@@SLUG@@: revert one shipped live action of the lane @@LANE@@.
+# Rendered by scripts/new_lane.sh from .github/lane-templates/undo.yml.tmpl. Do not edit by hand:
+# scripts/new_lane.sh --check fails on any difference. Rules: docs/CONTRACTS.md section 22
+# (roadmap Phase 4, "undo-<lane> workflow"). Code: scripts/control/undo.py.
+#
+# Dispatch from main: Actions > undo-@@SLUG@@ > Run workflow, with the action id from
+# control/ledger/actions.md. reason owner needs the dispatching login to be MKT_OWNER_LOGIN;
+# reason takedown needs a takedown row for the id in control/state.json (the compliance takedown
+# path). Kill rows, freezes and pause_72h do not stop an undo.
+#
+# One job, no model, the same Actions environment as ship-@@SLUG@@ (@@ENVIRONMENT@@,
+# deployment branch rule main: a dispatch from another branch gets no secret). The inputs reach
+# the script only through env.
+#
+# Switches: nothing starts until MKT_CONTROL_ENABLED and @@ENABLED_VARIABLE@@ are both true.
+# A shut lane runs no undo either: undo before you shut the lane.
+#
+# Concurrency: the group ship-@@SLUG@@, shared with the ship job, so no undo races a ship.
+name: undo-@@SLUG@@
+
+on:
+  workflow_dispatch:
+    inputs:
+      action_id:
+        description: "the action id to revert, as in control/ledger/actions.md (B-2026w43-01)"
+        type: string
+        required: true
+      reason:
+        description: "owner: your own undo; takedown: an id with a takedown row in control/state.json"
+        type: choice
+        required: true
+        default: owner
+        options:
+          - owner
+          - takedown
+
+permissions: {}
+
+concurrency:
+  group: ship-@@SLUG@@
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  undo:
+    name: undo
+    if: vars.MKT_CONTROL_ENABLED == 'true' && vars.@@ENABLED_VARIABLE@@ == 'true'
+    runs-on: ubuntu-latest
+    environment: @@ENVIRONMENT@@
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the control plane switch
+        env:
+          MKT_CONTROL_ENABLED: ${{ vars.MKT_CONTROL_ENABLED }}
+        run: python3 scripts/control/switch.py require
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mint the mkt-control token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MKT_CONTROL_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MKT_CONTROL_APP_PRIVATE_KEY }}
+
+      - name: Undo the action
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ACTION_ID: ${{ inputs.action_id }}
+          UNDO_REASON: ${{ inputs.reason }}
+          DISPATCH_ACTOR: ${{ github.triggering_actor }}
+          MKT_OWNER_LOGIN: ${{ vars.MKT_OWNER_LOGIN }}
+          @@ENABLED_VARIABLE@@: ${{ vars.@@ENABLED_VARIABLE@@ }}
+          @@KEY_VARIABLE@@: ${{ secrets.@@KEY_VARIABLE@@ }}
+        run: python3 scripts/control/undo.py --lane @@LANE@@ --action-id="$ACTION_ID" --reason="$UNDO_REASON" --out .mkt/undo
+
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: undo-result
+          path: .mkt/undo
+          include-hidden-files: true
+          if-no-files-found: ignore

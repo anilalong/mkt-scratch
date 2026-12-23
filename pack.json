@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "id": "marketing",
+  "name": "Marketing department",
+  "root": "",
+  "core": "scripts",
+  "branch_prefix": "claude/",
+  "routines": [
+    {
+      "name": "sense",
+      "prompt": "Run /make sense",
+      "schedule": "17 6 * * 1",
+      "main_role": "head_analytics",
+      "lock": true,
+      "environment": "doer"
+    },
+    {
+      "name": "make",
+      "prompt": "Run /make. If the routine-fire-payload block holds brief_id=<id>, work only that brief.",
+      "schedule": "17 6 * * 1-5",
+      "main_role": "chief_of_staff",
+      "lock": true,
+      "environment": "doer"
+    },
+    {
+      "name": "plan",
+      "prompt": "Run /plan routine",
+      "schedule": "17 7 * * 1",
+      "main_role": "cmo",
+      "lock": true,
+      "environment": "doer"
+    },
+    {
+      "name": "review",
+      "prompt": "Run /make review",
+      "schedule": "17 8 * * 1",
+      "main_role": "chief_of_staff",
+      "lock": true,
+      "environment": "doer"
+    },
+    {
+      "name": "retro",
+      "prompt": "Run /make retro",
+      "schedule": "17 6 * * 5",
+      "main_role": "cmo",
+      "lock": true,
+      "environment": "doer"
+    },
+    {
+      "name": "talk-office",
+      "prompt": "Run /talk office",
+      "schedule": "",
+      "main_role": "chief_of_staff",
+      "lock": false,
+      "environment": "talk"
+    },
+    {
+      "name": "talk-marketing",
+      "prompt": "Run /talk marketing",
+      "schedule": "",
+      "main_role": "cmo",
+      "lock": false,
+      "environment": "talk"
+    },
+    {
+      "name": "smoke",
+      "prompt": "Run /make smoke",
+      "schedule": "",
+      "main_role": "chief_of_staff",
+      "lock": true,
+      "environment": "doer"
+    }
+  ],
+  "kill_roles": ["chief_of_staff", "head_analytics", "cmo"],
+  "logins": {"owner": "MKT_OWNER_LOGIN", "bot": "MKT_BOT_LOGIN"},
+  "labels": {
+    "all": [
+      "plan", "memory", "gate", "promotion", "overturned", "stale", "friday-batch", "page", "integrity",
+      "T2", "T3", "duplicate", "report", "directive"
+    ],
+    "doer": ["T2", "T3", "friday-batch", "memory", "plan", "duplicate", "report", "directive"]
+  },
+  "card_ids": {"brief_prefix": "B", "reruns": true},
+  "card_keys": {},
+  "paths": "builtin",
+  "budget": {"calls": 400, "minutes": 45},
+  "scripts": [
+    "analytics.sh", "card.sh", "day0.sh", "fetch_control_memory.sh", "fetch_untrusted.sh", "lock.sh",
+    "open_pr.sh", "read_snapshot.sh", "route.sh", "wake.sh"
+  ],
+  "pnpm": null,
+  "mode_variable": "MKT_MODE",
+  "control_files": [
+    ".mkt/control/control-check.json", ".mkt/control/premortem.json", ".mkt/control/sweep.json",
+    ".mkt/control/scorecard.json", ".mkt/control/report.json"
+  ],
+  "install": null
+}
