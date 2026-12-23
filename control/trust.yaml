@@ -1,0 +1,227 @@
+# control/trust.yaml on the control-state branch: one autonomy level per agent.
+# Written by the trust workflow (on a merged scorecard PR labelled promotion), by the
+# control-sweep freeze job (demotions), and by the owner (scripts/set_first_wake.sh).
+# Read by the hooks and the control workflows. Never written from a doer session.
+# Every agent of design/spec.json is listed, the dormant ones too, so a wake never needs a
+# structural change to this file.
+# level: L0 to L3. Doers start at L0. Controls hold L3 from day one in their lanes only.
+# first_wake: YYYY-MM-DD of the agent's first wake; the 8-week L0 clock starts there.
+#   Written on Day 0 for the Foundation 12 with scripts/set_first_wake.sh.
+# lanes: comma list of lane=level, for example "stop_all=L3". Empty means none.
+# paused: yes while a plan PR has the agent paused; the L0 clock stops while paused.
+agents:
+  - id: cmo
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: chief_of_staff
+    level: L0
+    first_wake: ""
+    lanes: "stop_all=L3"
+    paused: no
+  - id: head_pmm
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: positioning_messaging_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: customer_research_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: competitive_intel_junior
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: pricing_packaging_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: brand_voice_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: asset_producer_junior
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: head_organic
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: launch_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: seo_strategist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: content_writer
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: programmatic_seo_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: aso_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: community_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: social_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: creator_partner_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: pr_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: head_paid
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: apple_search_ads_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: google_ads_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: paid_social_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: test_channels_paid_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: ad_creative_producer
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: head_lifecycle
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: activation_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: crm_email_push_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: web_cro_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: referral_virality_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: reviews_reputation_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: retention_winback_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: b2b_pipeline_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: head_analytics
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: attribution_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: experimentation_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: tracking_ops_specialist
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: finance_lead
+    level: L0
+    first_wake: ""
+    lanes: ""
+    paused: no
+  - id: budget_controller
+    level: L3
+    first_wake: ""
+    lanes: "block=L3, pause=L3, freeze=L3, lower=L3, demote=L3"
+    paused: no
+  - id: compliance_policy_reviewer
+    level: L3
+    first_wake: ""
+    lanes: "block=L3, pause=L3, freeze=L3, lower=L3, demote=L3"
+    paused: no
+  - id: claims_fact_checker
+    level: L3
+    first_wake: ""
+    lanes: "block=L3, pause=L3, freeze=L3, lower=L3, demote=L3"
+    paused: no
+  - id: measurement_integrity_auditor
+    level: L3
+    first_wake: ""
+    lanes: "block=L3, pause=L3, freeze=L3, lower=L3, demote=L3"
+    paused: no
+  - id: agent_evaluator
+    level: L3
+    first_wake: ""
+    lanes: "block=L3, pause=L3, freeze=L3, lower=L3, demote=L3"
+    paused: no

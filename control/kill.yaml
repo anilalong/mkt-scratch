@@ -1,0 +1,13 @@
+# control/kill.yaml on the control-state branch: the kill switch.
+# Written by the kill workflow (workflow_dispatch, from week 2) or by the owner directly.
+# Read by the PreToolUse hook through the GitHub REST API with a 60-second cache. Any read or
+# parse error denies every tool call (fail closed). Runbook: runbooks/kill.md.
+# Empty means nothing is killed. One row per kill, in this format:
+#   - scope: agent          # all | pod | lane | channel | agent
+#     target: content_writer
+#     agents: ""            # lane and channel rows: comma list of agent ids it covers; empty covers every doer
+#     reason: planted claim
+#     by: owner
+#     at: 2026-10-20T08:00:00Z
+# To lift a kill, delete its row. With no rows left, the file is "rows: []".
+rows: []
